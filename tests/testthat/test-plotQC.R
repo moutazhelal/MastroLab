@@ -593,6 +593,33 @@ test_that("plotRunOrder draws the stored sample medians unchanged", {
     expect_error(plotRunOrder(ex), class = "mastro_error_requirement")
 })
 
+test_that("the batch panels of plotRunOrder follow the run", {
+    x <- exampleData()
+    n <- ncol(x)
+    x$injectionOrder <- seq_len(n)
+    x$batch <- rep(c("b9", "b10", "b2"), times = c(12L, 10L, n - 22L))
+    x <- qcMetrics(x, verbose = FALSE)
+    built <- ggplot2::ggplot_build(plotRunOrder(x))
+    expect_identical(
+        as.character(built$layout$layout$batch), c("b9", "b10", "b2")
+    )
+    ## Four panels side by side have two ticks each, away from the borders.
+    many <- x
+    many$batch <- paste0("b", rep(1:11, each = 3L)[seq_len(n)])
+    params <- ggplot2::ggplot_build(plotRunOrder(many))$layout$panel_params
+    expect_length(params, length(unique(many$batch)))
+    ticks <- vapply(params, function(q) {
+        sum(is.finite(q$x$get_breaks()))
+    }, 1L)
+    expect_true(all(ticks <= 2L))
+    ## The order of a factor's levels does not move the panels.
+    x$batch <- factor(x$batch, levels = c("b2", "b9", "b10"))
+    built <- ggplot2::ggplot_build(plotRunOrder(x))
+    expect_identical(
+        as.character(built$layout$layout$batch), c("b9", "b10", "b2")
+    )
+})
+
 test_that("plotRunOrder colors sample roles with package colors", {
     skipIfFastTests()
     ex <- qcPlotFixture()

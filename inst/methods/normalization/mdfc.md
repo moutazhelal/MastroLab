@@ -6,11 +6,11 @@ Estimates each sample's dilution factor from the kernel-density peak (mode) of l
 
 ## When to use it, and when not
 
-Consider when independent evidence (such as `plotSymmetry()`, biological design, or comparison with a measured dilution factor) indicates unbalanced up- or down-regulation and the mode of the log2 quotients is still formed by unchanged features. A fixed share of unchanged features does not guarantee this (for example, 40% unchanged features alongside 60% shifted together still biases the mode toward the shifted group); do not switch to `mdfc` on a symmetry-factor warning alone. Like PQN, MDFC needs neither pooled QCs nor a control group (the default `reference = "all"` uses all active non-blank samples). On balanced cohorts with modest fold changes, `pqn` is a simpler default; fixed-bandwidth mode estimation can be noisier when few features are measured or fold-change distributions are broad.
+Consider when independent evidence (such as `plotSymmetry()`, biological design, or comparison with a measured dilution factor) indicates unbalanced up- or down-regulation and the mode of the log2 quotients is still formed by unchanged features. A fixed share of unchanged features does not guarantee this (for example, 40% unchanged features alongside 60% shifted together still biases the mode toward the shifted group); do not switch to `mdfc` on a symmetry-factor warning alone. Like PQN, MDFC needs neither pooled QCs nor a control group (the default `reference = "all"` uses all active samples except blanks and dilution QCs). On balanced cohorts with modest fold changes, `pqn` is a simpler default; fixed-bandwidth mode estimation can be noisier when few features are measured or fold-change distributions are broad.
 
 ## How it works
 
-Computes `z_ij = log2(X_ij / r_i)` against reference `r_i`, built over all active non-blank samples by default. Assumes the density mode of `z_j` is formed by unchanged features, requires at least 20 active features per ion mode, finds the modal log2 fold change via `stats::density(z_j, bw = 0.30)` (fixed bandwidth, not label-tuned), records per-sample usable quotient counts (`quotientSupport`, printed when `verbose = TRUE`), and divides by `2^mode_j` (Yu & Huan 2022; Low et al. 2024).
+Computes `z_ij = log2(X_ij / r_i)` against reference `r_i`, built over all active samples except blanks and dilution QCs by default. Assumes the density mode of `z_j` is formed by unchanged features, requires at least 20 active features per ion mode, finds the modal log2 fold change via `stats::density(z_j, bw = 0.30)` (fixed bandwidth, not label-tuned), records per-sample usable quotient counts (`quotientSupport`, printed when `verbose = TRUE`), and divides by `2^mode_j` (Yu & Huan 2022; Low et al. 2024).
 
 ## Assumptions
 
@@ -33,7 +33,7 @@ Computes `z_ij = log2(X_ij / r_i)` against reference `r_i`, built over all activ
 
 ## Where it goes in a pipeline
 
-Run before `imputeMissing()` and `scaleFeatures()`. Accepts `"linear"` or `"log"` layers: the linear and zero-offset log forms agree when each median is taken over an odd count of values and differ slightly when an even count averages two middle values on the linear vs log scale (on `exampleData()`, up to 0.0122 log2 for `mdfc` with `reference = "pooledQC"`, 0.0075 for `median`, and 0.0067 for `pqn` with `reference = "pooledQC"`), or at low intensities when a nonzero log offset was used.
+Run before `imputeMissing()` and `scaleFeatures()`. Accepts `"linear"` or `"log"` layers: the linear and zero-offset log forms agree when each median is taken over an odd count of values and differ slightly when an even count averages two middle values on the linear vs log scale (on `exampleData()`, up to 0.0122 log2 for `mdfc` with `reference = "pooledQC"`, 0.0167 for `median`, and 0.0067 for `pqn` with `reference = "pooledQC"`), or at low intensities when a nonzero log offset was used.
 
 ## Internal standards
 

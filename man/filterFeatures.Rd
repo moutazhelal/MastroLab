@@ -61,13 +61,19 @@ Any feature named in \code{keep} (optionally with a reason, e.g.
 is recorded in \code{rowData(x)$keptReason} and \code{provenance(x)}.
 }
 \details{
-With \code{group} (or when applying flags from \code{qcMetrics(group = )}), the
-study-detection rule is the modified 80\% rule. A feature is kept when
-detected in enough samples of at least one group, so the group labels chose
-the features. Every later test (\code{testContrast()}, \code{testANOVA()}) and model
+With \code{minStudyDetection} and \code{group} (or when applying flags from
+\code{qcMetrics(group = )}), the study-detection rule is the modified 80\% rule. A
+feature is kept when detected in enough samples of at least one group, so the
+group labels chose the features. \code{group} without \code{minStudyDetection} is
+refused. Every later test (\code{testContrast()}, \code{testANOVA()}) and model
 (\code{fitPLSDA()}, \code{fitOPLSDA()}) on the object then warns and is flagged as
 label-using. \code{assessRobustness()} does the same, \code{methodsText()} states
 it, and \code{includeFeatures()} does not undo this.
+
+A metabolite that is present in one group and absent in the other can fail
+the overall detection rule, and a fold-change test cannot see it.
+\code{testDetection()} compares how often each feature was detected in two
+groups. It also tests the features that only a detection rule set aside.
 
 With threshold overrides, the metrics are computed again on \code{from}.
 Detection rates count as detected the gaps whose labels the last
@@ -108,7 +114,8 @@ metabolomics data. \emph{BMC Bioinformatics} 20(1):334.
 }
 \seealso{
 \code{qcMetrics()}, \code{flagged()}, \code{includeFeatures()}, \code{dropExcluded()},
-and \code{vignette("import-and-qc", package = "MastroLab")}.
+\code{testDetection()}, and
+\code{vignette("import-and-qc", package = "MastroLab")}.
 
 Other qc:
 \code{\link[=checkData]{checkData()}},

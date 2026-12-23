@@ -89,8 +89,8 @@ ex
 Any warning from `normalizeSamples()` above comes from PQN's sampling-aware
 symmetry check (Low et al., 2024), computed per ion mode on non-blank samples
 (process blanks are excluded). Do not switch normalizers on a symmetry warning
-alone: inspect `plotSymmetry()` and compare normalizers in
-`assessRobustness()`.
+alone: run `assessNormalization()`, inspect `plotSymmetry()`, and compare
+normalizers in `assessRobustness()`.
 
 ## Step by step
 
@@ -104,7 +104,7 @@ relative to biological variation (Broadhurst et al., 2018). Pass
 Because `ex` still contains unimputed missing values, `fitPCA()` selects NIPALS
 and applies Pareto scaling once:
 
-```{r pca_all, fig.width = 6.2, fig.height = 4.6, fig.alt = "PCA scores plot of study samples and pooled QCs (blanks excluded), colored by sample type."}
+```{r pca_all, fig.width = 6.2, fig.height = 4.6, fig.alt = "PCA scores plot of study samples, pooled QCs and dilution QCs (blanks excluded), colored by sample type."}
 ex <- fitPCA(ex, nComp = 4L)
 plotScores(ex, "PCA", colorBy = "sampleType")
 ```

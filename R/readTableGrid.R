@@ -94,10 +94,10 @@ NULL
     if (is.null(rect)) {
         .mastroAbort(c(
             "{.arg range} must be one rectangle in A1 notation, from its
-             top-left to its bottom-right cell; got
-             {.val {(paste(format(range), collapse = \" \"))}}.",
+            top-left to its bottom-right cell; got
+            {.val {(paste(format(range), collapse = \" \"))}}.",
             "i" = "For example {.code range = \"B6:K15\"}. It applies to text
-                   files too, with rows and columns counted in the file."
+                files too, with rows and columns counted in the file."
         ))
     }
     rect
@@ -132,20 +132,20 @@ NULL
 .abortUnknownTableType <- function(file) {
     .mastroAbort(c(
         "{.fn readTable} cannot read {.path {basename(file)}}: the extension
-         {.val {(tools::file_ext(file))}} is not one it knows.",
+        {.val {(tools::file_ext(file))}} is not one it knows.",
         "i" = "It reads .csv (comma-separated), .tsv and .txt (tab-separated),
-               and .xlsx and .xlsm (Excel) files. Save the table in one of
-               these formats."
+            and .xlsx and .xlsm (Excel) files. Save the table in one of
+            these formats."
     ))
 }
 
 .abortNoReadxl <- function(file) {
     .mastroAbort(c(
         "Reading the Excel file {.path {basename(file)}} needs the package
-         readxl, which is not installed.",
+        readxl, which is not installed.",
         "i" = "Install it with {.code install.packages(\"readxl\")}, or open
-               the file in Excel, save the sheet as a CSV file and read that
-               file."
+            the file in Excel, save the sheet as a CSV file and read that
+            file."
     ))
 }
 
@@ -171,18 +171,18 @@ NULL
     if (is.null(sheet)) {
         .mastroAbort(c(
             "The workbook {.path {basename(file)}} has {length(sheets)}
-             sheets: {(.joinQuoted(sheets))}.",
+            sheets: {(.joinQuoted(sheets))}.",
             "i" = "Name the sheet to read with {.arg sheet}, by its name or
-                   its number: {.fn readTable} never picks one for you."
+                its number: {.fn readTable} never picks one for you."
         ))
     }
     idx <- .sheetIndex(sheet, sheets)
     if (is.na(idx)) {
         .mastroAbort(c(
             "The workbook {.path {basename(file)}} has no sheet
-             {.val {(paste(format(sheet), collapse = \" \"))}}.",
+            {.val {(paste(format(sheet), collapse = \" \"))}}.",
             "i" = "Its sheets are {(.joinQuoted(sheets))}; give one name, or
-                   a number from 1 to {length(sheets)}."
+                a number from 1 to {length(sheets)}."
         ))
     }
     list(name = sheets[idx], index = idx)
@@ -194,7 +194,7 @@ NULL
     if (!is.null(sheet)) {
         .mastroAbort(c(
             "{.arg sheet} was given, but {.path {basename(file)}} is a text
-             file, which has no sheets.",
+            file, which has no sheets.",
             "i" = "Leave {.arg sheet} out for a text file."
         ))
     }
@@ -211,8 +211,9 @@ NULL
 
 ## The cells of the file (or of the named sheet), with the merged
 ## rectangles and Excel error cells read from the sheet's own XML.
-.readTableSource <- function(file, sheet, encoding = "UTF-8",
-                             quote = "\"", sep = NULL) {
+.readTableSource <- function(
+    file, sheet, encoding = "UTF-8", quote = "\"", sep = NULL
+) {
     exists <- is.character(file) && length(file) == 1L && !is.na(file) &&
         file.exists(file)
     if (!exists) {
@@ -228,12 +229,12 @@ NULL
     if (identical(ext, "xls")) {
         .mastroAbort(c(
             "{.path {basename(file)}} is an .xls file, which {.fn readTable}
-             does not read.",
+            does not read.",
             "x" = "Merged cells and Excel error cells cannot be read from an
-                   .xls file: an error cell would become a missing value
-                   without a declaration.",
+                .xls file: an error cell would become a missing value
+                without a declaration.",
             "i" = "Open the file in Excel and save the sheet as .xlsx, or as
-                   CSV, and read that file."
+                CSV, and read that file."
         ))
     }
     .excelSource(file, sheet, encoding, quote, sep)
@@ -252,10 +253,10 @@ NULL
         .mastroAbort(c(
             paste0(
                 "readxl could not read", what, " {.path {basename(file)}}:
-                 {said}"
+                {said}"
             ),
             "i" = "Open the workbook in a spreadsheet program and save it
-                   again, or save the sheet as CSV, and read that file."
+                again, or save the sheet as CSV, and read that file."
         ))
     })
 }
@@ -271,7 +272,7 @@ NULL
     if (textOnly) {
         .mastroAbort(c(
             "{.arg encoding}, {.arg quote} and {.arg sep} apply to text
-             files; {.path {basename(file)}} is an Excel file.",
+            files; {.path {basename(file)}} is an Excel file.",
             "i" = "Leave them out for an Excel file."
         ))
     }
@@ -287,17 +288,18 @@ NULL
     if (is.null(xmlParts)) {
         .mastroAbort(c(
             "The structure of the sheet {.val {picked$name}} of
-             {.path {basename(file)}} could not be read (its merged cells and
-             error cells).",
+            {.path {basename(file)}} could not be read (its merged cells and
+            error cells).",
             "x" = "Read without it, merged headings would name nothing and an
-                   error cell would become a missing value.",
+                error cell would become a missing value.",
             "i" = "Open the file in Excel and save the sheet as CSV (or the
-                   workbook again as .xlsx), and read that file."
+                workbook again as .xlsx), and read that file."
         ))
     }
     .checkMergeForm(xmlParts, file, picked$name)
-    errors <- .checkErrorCells(xmlParts$errors, grid, file, picked$name,
-                               xmlParts$form)
+    errors <- .checkErrorCells(
+        xmlParts$errors, grid, file, picked$name, xmlParts$form
+    )
     list(
         file = file, kind = "excel", ext = "xlsx", sheet = picked$name,
         grid = .addErrorCells(grid, errors),
@@ -433,6 +435,7 @@ NULL
         ref = refs, rowR = rows$r, rowIndex = rows$index,
         issue = NA_character_, stringsAsFactors = FALSE
     )
+    ## A row number that is not one, or is too large, counts as unknown.
     rowR <- suppressWarnings(as.integer(out$rowR))
     out$issue[is.na(out$code)] <- "noCode"
     out$issue[!is.na(rowR) & !is.na(out$row) & rowR != out$row] <- "otherRow"
@@ -452,8 +455,9 @@ NULL
 ## `.markupFound()`); `merges`, every merged-cell element, with or without
 ## a prefix.
 .xmlErrorForm <- function(xml) {
-    at <- gregexpr("\\st\\s*=\\s*[\"']e[\"']", xml, perl = TRUE,
-                   useBytes = TRUE)[[1L]]
+    at <- gregexpr(
+        "\\st\\s*=\\s*[\"']e[\"']", xml, perl = TRUE, useBytes = TRUE
+    )[[1L]]
     ## a cell type that holds `&` (a character reference such as `&#101;`)
     amp <- -1L
     if (grepl("&", xml, fixed = TRUE, useBytes = TRUE)) {
@@ -463,14 +467,18 @@ NULL
     ## merged cells, with or without a prefix
     merges <- -1L
     if (grepl("mergeCell", xml, fixed = TRUE, useBytes = TRUE)) {
-        merges <- gregexpr("<(?:[A-Za-z_][\\w.-]*:)?mergeCell\\b", xml,
-                           perl = TRUE, useBytes = TRUE)[[1L]]
+        merges <- gregexpr(
+            "<(?:[A-Za-z_][\\w.-]*:)?mergeCell\\b", xml,
+            perl = TRUE, useBytes = TRUE
+        )[[1L]]
     }
     hidden <- length(.xmlProcessingInstructions(xml)) > 0L ||
         grepl("<!--", xml, fixed = TRUE, useBytes = TRUE) ||
         grepl("<![CDATA[", xml, fixed = TRUE, useBytes = TRUE)
-    list(markers = sum(at > 0L) + sum(amp > 0L), amp = sum(amp > 0L),
-         hidden = hidden, merges = sum(merges > 0L))
+    list(
+        markers = sum(at > 0L) + sum(amp > 0L), amp = sum(amp > 0L),
+        hidden = hidden, merges = sum(merges > 0L)
+    )
 }
 
 ## The byte positions of the processing instructions (`<?`) of an XML
@@ -479,8 +487,9 @@ NULL
 .xmlProcessingInstructions <- function(xml) {
     at <- gregexpr("<?", xml, fixed = TRUE, useBytes = TRUE)[[1L]]
     at <- as.integer(at[at > 0L])
-    if (length(at) > 0L && grepl("^[^<]{0,3}\\s*<\\?xml\\s", xml, perl = TRUE,
-                                 useBytes = TRUE)) {
+    if (length(at) > 0L && grepl(
+        "^[^<]{0,3}\\s*<\\?xml\\s", xml, perl = TRUE, useBytes = TRUE
+    )) {
         at <- at[-1L]
     }
     at
@@ -489,8 +498,10 @@ NULL
 ## ---- Markup that readxl may read wrongly -----------------------------------
 
 ## XML markup tokens mapped to human-readable labels for refusal messages.
-.markupKinds <- c("<!--" = "a comment", "<![CDATA[" = "a CDATA section",
-                  "<?" = "a processing instruction")
+.markupKinds <- c(
+    "<!--" = "a comment", "<![CDATA[" = "a CDATA section",
+    "<?" = "a processing instruction"
+)
 
 ## readxl, from which the reader takes the cell values, keeps only the
 ## first run of text of a value or text element: a comment or a processing
@@ -536,10 +547,12 @@ NULL
 ## this span.
 .sheetDataSpan <- function(xml) {
     p <- "(?:[^\\s<>/!?:=\"']+:)?sheetData"
-    from <- regexpr(sprintf("<%s[\\s>/]", p), xml, perl = TRUE,
-                    useBytes = TRUE)
-    to <- gregexpr(sprintf("</%s\\s*>", p), xml, perl = TRUE,
-                   useBytes = TRUE)[[1L]]
+    from <- regexpr(
+        sprintf("<%s[\\s>/]", p), xml, perl = TRUE, useBytes = TRUE
+    )
+    to <- gregexpr(
+        sprintf("</%s\\s*>", p), xml, perl = TRUE, useBytes = TRUE
+    )[[1L]]
     to <- max(to)
     if (from < 0L || to < from) {
         return(NULL)
@@ -554,8 +567,10 @@ NULL
     if (found$doctype) {
         what <- "a document type declaration (`<!DOCTYPE`)"
     } else if (length(what) > 1L) {
-        what <- paste(paste(utils::head(what, -1L), collapse = ", "), "and",
-                      utils::tail(what, 1L))
+        what <- paste(
+            paste(utils::head(what, -1L), collapse = ", "), "and",
+            utils::tail(what, 1L)
+        )
     }
     where <- if (!is.null(sheet) && !found$doctype) {
         if (found$inCells) " among its cells" else " in its XML"
@@ -571,7 +586,7 @@ NULL
     }
     .mastroAbort(c(
         paste0(head, " ", what, where, ", which the reader cannot read
-               safely."),
+            safely."),
         "x" = if (found$doctype) .doctypeWhy else .markupWhy,
         "i" = .errorCellAdvice
     ))
@@ -615,20 +630,24 @@ NULL
 ## is never skipped. A file that cannot be opened as a zip file holds no
 ## part to check: the reading of the sheet's XML stops on it.
 .checkSharedStrings <- function(file) {
-    listed <- tryCatch(utils::unzip(file, list = TRUE),
-                       error = function(e) NULL, warning = function(w) NULL)
+    listed <- tryCatch(
+        utils::unzip(file, list = TRUE),
+        error = function(e) NULL, warning = function(w) NULL
+    )
     if (is.null(listed)) {
         return(invisible(NULL))
     }
-    texts <- tryCatch(.sharedStringsTexts(file, listed),
-                      error = function(e) NULL, warning = function(w) NULL)
+    texts <- tryCatch(
+        .sharedStringsTexts(file, listed),
+        error = function(e) NULL, warning = function(w) NULL
+    )
     if (is.null(texts)) {
         .mastroAbort(c(
             "The shared strings of the workbook {.path {basename(file)}} (the
-             texts its cells share) could not be read.",
+            texts its cells share) could not be read.",
             "x" = "The reader checks them for markup that readxl may read
-                   wrongly, and does not read the workbook without that
-                   check.",
+                wrongly, and does not read the workbook without that
+                check.",
             "i" = .errorCellAdvice
         ))
     }
@@ -652,8 +671,10 @@ NULL
         return(list())
     }
     paths <- .sharedStringsParts(.readZipText(file, rels, listed))
-    lapply(intersect(paths, listed$Name), .readZipText, file = file,
-           listed = listed)
+    lapply(
+        intersect(paths, listed$Name), .readZipText, file = file,
+        listed = listed
+    )
 }
 
 ## The paths of the parts that the workbook's relationships name as shared
@@ -662,18 +683,25 @@ NULL
 ## Only the elements that hold the text "sharedStrings", or a character
 ## reference (`&`), are read further.
 .sharedStringsParts <- function(rels) {
-    pat <- paste0("<(?:[A-Za-z_][\\w.-]*:)?Relationship\\b",
-                  "(?:[^>\"']|\"[^\"]*\"|'[^']*')*>")
-    tags <- regmatches(rels, gregexpr(pat, rels, perl = TRUE,
-                                      useBytes = TRUE))[[1L]]
-    tags <- tags[grepl("sharedStrings", tags, fixed = TRUE) |
-                     grepl("&", tags, fixed = TRUE)]
+    pat <- paste0(
+        "<(?:[A-Za-z_][\\w.-]*:)?Relationship\\b",
+        "(?:[^>\"']|\"[^\"]*\"|'[^']*')*>"
+    )
+    tags <- regmatches(
+        rels, gregexpr(pat, rels, perl = TRUE, useBytes = TRUE)
+    )[[1L]]
+    tags <- tags[
+        grepl("sharedStrings", tags, fixed = TRUE) |
+            grepl("&", tags, fixed = TRUE)
+    ]
     types <- vapply(tags, .xmlAttr, character(1), "Type", USE.NAMES = FALSE)
-    targets <- vapply(tags, .xmlAttr, character(1), "Target",
-                      USE.NAMES = FALSE)
+    targets <- vapply(
+        tags, .xmlAttr, character(1), "Target", USE.NAMES = FALSE
+    )
     keep <- grepl("/sharedStrings$", types) & !is.na(targets)
-    unique(vapply(targets[keep], .sheetPartPath, character(1),
-                  USE.NAMES = FALSE))
+    unique(vapply(
+        targets[keep], .sheetPartPath, character(1), USE.NAMES = FALSE
+    ))
 }
 
 ## One part of a zip file as text, with the listing of the zip file's parts
@@ -717,8 +745,10 @@ NULL
 ## The code points of white space (the Unicode property White_Space): tab
 ## to carriage return, the space, the next line, the no-break space and the
 ## other spaces.
-.whiteSpaceCodePoints <- c(9:13, 32L, 133L, 160L, 5760L, 8192:8202, 8232L,
-                           8233L, 8239L, 8287L, 12288L)
+.whiteSpaceCodePoints <- c(
+    9:13, 32L, 133L, 160L, 5760L, 8192:8202, 8232L, 8233L, 8239L, 8287L,
+    12288L
+)
 
 ## TRUE for NA and for a text of white space only (also the empty text).
 .isWhiteSpace <- function(x) {
@@ -836,16 +866,18 @@ NULL
     if (fs[1L] < 0L) {
         return(none)
     }
-    cs <- gregexpr(sprintf("<%sc\\b", p), xml, perl = TRUE,
-                   useBytes = TRUE)[[1L]]
+    cs <- gregexpr(
+        sprintf("<%sc\\b", p), xml, perl = TRUE, useBytes = TRUE
+    )[[1L]]
     k <- findInterval(as.integer(fs), as.integer(cs))
     emptyValue <- (attr(fs, "capture.start")[, 1L] > 0L)[k > 0L]
     start <- as.integer(cs)[k[k > 0L]]
     tags <- substring(xml, start, start + 300L)
     whole <- grepl("^<[^>]*>", tags)
     tags <- sub("(?s)^(<[^>]*>).*$", "\\1", tags, perl = TRUE)
-    isText <- vapply(tags, .xmlAttr, character(1), "t",
-                     USE.NAMES = FALSE) %in% "str"
+    isText <- vapply(
+        tags, .xmlAttr, character(1), "t", USE.NAMES = FALSE
+    ) %in% "str"
     keep <- whole & !(emptyValue & isText) & !duplicated(start)
     tags <- tags[keep]
     if (length(tags) == 0L) {
@@ -878,19 +910,19 @@ NULL
     }
     why <- if (unread) {
         "It holds {marked} merged-cell element{?s}, but the reader reads
-         {(NROW(xmlParts$merges))} merged rectangle{?s} (for example,
-         elements written with a namespace prefix are not read):
-         merged headings would name nothing, and a merged cell in the
-         body would not stop the import."
+        {(NROW(xmlParts$merges))} merged rectangle{?s} (for example,
+        elements written with a namespace prefix are not read):
+        merged headings would name nothing, and a merged cell in the
+        body would not stop the import."
     } else {
         "Its XML holds a comment, a CDATA section or a processing
-         instruction as well as merged cells: a merged cell written inside
-         one is not a merged cell, and the reader cannot tell such text from
-         a merged cell."
+        instruction as well as merged cells: a merged cell written inside
+        one is not a merged cell, and the reader cannot tell such text from
+        a merged cell."
     }
     .mastroAbort(c(
         "The sheet {.val {sheet}} of {.path {basename(file)}} stores merged
-         cells in a form the reader cannot read safely.",
+        cells in a form the reader cannot read safely.",
         "x" = why,
         "i" = .errorCellAdvice
     ))
@@ -957,11 +989,11 @@ NULL
     if (length(noCode) > 0L) {
         .mastroAbort(c(
             "The sheet {.val {sheet}} of {.path {basename(file)}} stores an
-             Excel error cell without its error code, at
-             {(.joinQuoted(noCode))}: the reader cannot tell what it holds.",
+            Excel error cell without its error code, at
+            {(.joinQuoted(noCode))}: the reader cannot tell what it holds.",
             "i" = .cliEscape(.wholeSheetChecked),
             "i" = "Open the workbook in a spreadsheet program and save it
-                   again, or save the sheet as CSV, and read that file."
+                again, or save the sheet as CSV, and read that file."
         ))
     }
     errors
@@ -981,8 +1013,10 @@ NULL
             e$rowIndex
         )
     }
-    badRef <- sprintf("%s with the reference \"%s\", which names no cell, %s",
-                      code, e$ref, where)
+    badRef <- sprintf(
+        "%s with the reference \"%s\", which names no cell, %s",
+        code, e$ref, where
+    )
     switch(e$issue,
         noRef = paste0(code, " without a cell reference, ", where),
         badRef = badRef,
@@ -1027,7 +1061,7 @@ NULL
     }
     .mastroAbort(c(
         "The sheet {.val {sheet}} of {.path {basename(file)}} stores Excel
-         error values in a form the reader cannot place safely.",
+        error values in a form the reader cannot place safely.",
         "x" = .cliEscape(why),
         "i" = .cliEscape(.wholeSheetChecked),
         "i" = .errorCellAdvice
@@ -1044,11 +1078,11 @@ NULL
     }
     .mastroAbort(c(
         "The sheet {.val {sheet}} of {.path {basename(file)}} stores {n}
-         Excel error value{?s} without a usable position, or with positions
-         that contradict each other, so the reader cannot tell where
-         {?it is/they are}.",
+        Excel error value{?s} without a usable position, or with positions
+        that contradict each other, so the reader cannot tell where
+        {?it is/they are}.",
         "x" = "An error cell is placed by its own cell reference, nothing
-               else:",
+            else:",
         stats::setNames(shown, rep("*", length(shown))),
         "i" = .cliEscape(.wholeSheetChecked),
         "i" = .errorCellAdvice

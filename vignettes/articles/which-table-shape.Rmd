@@ -201,7 +201,11 @@ In the sheet `samples`:
   sample preparation.
 - `group` gives the group of each study sample.
 - `batch` gives the run in which each sample was measured, and
-  `injectionOrder` the order of the samples in that run.
+  `injectionOrder` the order of the samples in that run (1, 2, 3, and so on).
+  Fill in `injectionOrder` whenever the facility can give it. With pooled
+  QCs it is what allows a drift of the signal over the run to be checked
+  and corrected; without it, such a drift stays in the data and in the
+  precision of the pooled QCs.
 
 ### The rules for filling it
 

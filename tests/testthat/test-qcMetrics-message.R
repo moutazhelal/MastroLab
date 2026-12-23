@@ -232,3 +232,46 @@ test_that("the message changes nothing that is stored", {
     same(exampleData(), group = "group")
     same(limitFixture(), group = "arm", detectedStates = "belowLOD")
 })
+
+## The message counts the flagged features by rule, and a step that stops
+## for too few features names how many are excluded and where the reasons
+## are recorded.
+
+test_that("the message counts the flagged features by rule", {
+    msg <- qcMessage(exampleData(), maxRSD = 1)
+    rd <- SummarizedExperiment::rowData(msg$out)
+    nRSD <- sum(rd$flagQCRSD)
+    expect_gt(nRSD, 0L)
+    expect_match(msg$text, "Flagged by rule", fixed = TRUE)
+    expect_match(msg$text, sprintf("QC RSD %d", nRSD), fixed = TRUE)
+})
+
+test_that("no line by rule is printed when no feature is flagged", {
+    features <- data.frame(flagQCRSD = c(FALSE, FALSE), flagDRatio = NA)
+    expect_identical(MastroLab:::.qcRuleCountsNote(features), character())
+})
+
+test_that("a refusal for too few features names the excluded features", {
+    x <- suppressWarnings(qcMetrics(exampleData(), verbose = FALSE))
+    rsd <- sort(SummarizedExperiment::rowData(x)$qcRSD)
+    x <- suppressWarnings(qcMetrics(x, maxRSD = rsd[10L], verbose = FALSE))
+    x <- suppressWarnings(filterFeatures(x, verbose = FALSE))
+    nExcluded <- sum(SummarizedExperiment::rowData(x)$excluded)
+    expect_gt(nExcluded, 0L)
+    expect_lt(nrow(x) - nExcluded, 20L)
+    err <- tryCatch(
+        normalizeSamples(x, method = "pqn", verbose = FALSE),
+        error = function(e) e
+    )
+    expect_s3_class(err, "mastro_error_requirement")
+    text <- gsub("\\s+", " ", conditionMessage(err))
+    expect_match(
+        text, sprintf("%d of %d features are excluded", nExcluded, nrow(x)),
+        fixed = TRUE
+    )
+    expect_match(text, "excludedReason", fixed = TRUE)
+})
+
+test_that("with no excluded feature the reason is unchanged", {
+    expect_identical(MastroLab:::.excludedFeaturesNote(rep(TRUE, 5L)), "")
+})

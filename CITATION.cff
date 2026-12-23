@@ -6,7 +6,7 @@ authors:
   - family-names: "Helal"
     given-names: "Moutaz"
     orcid: "https://orcid.org/0000-0002-9561-1669"
-version: "0.99.0"
+version: "0.99.1"
 license: MIT
 repository-code: "https://github.com/moutazhelal/MastroLab"
 url: "https://moutazhelal.github.io/MastroLab/"

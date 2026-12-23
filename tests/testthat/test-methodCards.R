@@ -86,11 +86,12 @@ test_that("pretreatment cards say what the code does", {
     ## Missing values: how total sum, median, and CLR handle missing entries.
     expect_match(
         readCard("normalization/totalSum.md"),
-        "features observed in every sample", fixed = TRUE
+        "features observed in every active non-blank, non-dilution sample",
+        fixed = TRUE
     )
     expect_match(
         readCard("normalization/median.md"),
-        "of all samples being normalized", fixed = TRUE
+        "of the active non-blank, non-dilution samples", fixed = TRUE
     )
     expect_match(
         readCard("transformation/clr.md"),

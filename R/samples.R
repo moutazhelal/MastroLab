@@ -558,7 +558,8 @@ NULL
 
 ## Validates and converts a numeric sample-metadata vector without silently
 ## coercing factors (which turn labels into integer level codes), non-NA
-## logicals, or unparseable text.
+## logicals, or unparseable text: R's warning on such text is replaced by the
+## error below, which names the samples.
 .parseNumericMetadataColumn <- function(
     vals, colName, sampleIds = NULL, what = "measured factor"
 ) {

@@ -212,7 +212,8 @@ NULL
 #' ex <- normalizeSamples(exampleData(), method = "pqn", verbose = FALSE)
 #' ex <- transformValues(ex, method = "log", verbose = FALSE)
 #' ex <- testContrast(
-#'     ex, group = "group", contrast = c("treated", "control"), verbose = FALSE
+#'     ex, group = "group", contrast = c("treated", "control"),
+#'     covariates = "batch", verbose = FALSE
 #' )
 #' plotVolcano(ex, title = "Treated vs control", style = "journal",
 #'     legend = "bottom", labels = 5)
@@ -863,51 +864,6 @@ NULL
 ## form, with ggrepel to place them, in a figure with room.
 .labelsKeepClear <- function(fo) {
     .hasGgrepel() && isTRUE(fo$sizes$labelsAvoid) && .hasRoom(fo)
-}
-
-## Minimum squared normalized distance from each non-labeled point to a label.
-.repelNearestDist <- function(ox, oy, lx, ly, sx, sy) {
-    dMin <- rep(Inf, length(ox))
-    finL <- which(is.finite(lx) & is.finite(ly))
-    for (i in finL) {
-        dd <- ((ox - lx[i]) / sx)^2 + ((oy - ly[i]) / sy)^2
-        dMin <- pmin(dMin, dd)
-    }
-    dMin
-}
-
-## Keep a representative subset of non-labeled points for ggrepel avoidance:
-## up to `nearCap` points nearest any labeled point plus evenly spaced cloud
-## points, keeping rendering fast even on thousands of LC-MS features.
-.subsampleRepelOthers <- function(
-    others, labeled, xy, maxKeep = 350L, nearCap = 140L
-) {
-    if (is.null(others) || nrow(others) <= maxKeep) {
-        return(others)
-    }
-    ox <- as.numeric(others[[xy[1L]]])
-    oy <- as.numeric(others[[xy[2L]]])
-    ok <- is.finite(ox) & is.finite(oy)
-    if (!any(ok)) {
-        return(others[integer(), , drop = FALSE])
-    }
-    lx <- as.numeric(labeled[[xy[1L]]])
-    ly <- as.numeric(labeled[[xy[2L]]])
-    spanOf <- function(v) {
-        sp <- diff(range(v[is.finite(v)]))
-        if (is.finite(sp) && sp > 0) sp else 1
-    }
-    dMin <- .repelNearestDist(
-        ox, oy, lx, ly, spanOf(c(ox[ok], lx)), spanOf(c(oy[ok], ly))
-    )
-    nearIdx <- utils::head(order(dMin), min(nearCap, nrow(others)))
-    restIdx <- setdiff(which(ok), nearIdx)
-    nRest <- max(0L, maxKeep - length(nearIdx))
-    if (length(restIdx) > nRest && nRest > 0L) {
-        pick <- unique(round(seq(1, length(restIdx), length.out = nRest)))
-        restIdx <- restIdx[pick]
-    }
-    others[sort(unique(c(nearIdx, restIdx))), , drop = FALSE]
 }
 
 .applyStartPlacement <- function(out, start, fo, yTop, rise, roomy) {

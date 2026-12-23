@@ -134,7 +134,7 @@ NULL
         .mastroAbort(c(
             "{.arg decimal} must be {.val .} or {.val ,}.",
             "i" = "It is the decimal mark of the value cells: {.code decimal =
-                   \",\"} reads {.val 12,5} as 12.5."
+                \",\"} reads {.val 12,5} as 12.5."
         ))
     }
 }
@@ -144,10 +144,10 @@ NULL
     if (!ok) {
         .mastroAbort(c(
             "{.arg tokens} must be a named character vector: names are cell
-             texts, values are labels.",
+            texts, values are labels.",
             "i" = "Labels: {.val {(.tokenLabels)}}.",
             "i" = "For example {.code tokens = c(\"n.d.\" = \"notDetected\",
-                   \"<LOD\" = \"belowLOD\")}."
+                \"<LOD\" = \"belowLOD\")}."
         ))
     }
 }
@@ -162,7 +162,7 @@ NULL
         "i" = "Each value must be one of {.val {(.tokenLabels)}}.",
         if ("measured" %in% bad) {
             c("x" = "A cell is {.val measured} when it holds a number; it
-                     cannot be declared.")
+                    cannot be declared.")
         }
     ))
 }
@@ -172,17 +172,17 @@ NULL
     if (anyNA(ids) || any(ids %in% c("", "NA"))) {
         .mastroAbort(c(
             "The empty cell and {.val NA} are always missing; they cannot be
-             declared in {.arg tokens}.",
+            declared in {.arg tokens}.",
             "i" = "Remove them from {.arg tokens}: such cells are missing
-                   values without any declaration."
+                values without any declaration."
         ))
     }
     padded <- ids[.grepCells("^[\\h\\v]|[\\h\\v]$", ids)]
     if (length(padded) > 0L) {
         .mastroAbort(c(
             "{.arg tokens} name(s) {(.joinQuoted(padded))} have white space at
-             an end: cells are trimmed before they are matched, so such a name
-             never matches.",
+            an end: cells are trimmed before they are matched, so such a name
+            never matches.",
             "i" = "Write each name without the white space at its ends."
         ))
     }
@@ -207,8 +207,8 @@ NULL
         .mastroAbort(c(
             "{.arg tokens} declares {(.joinQuoted(zeros))}, the number zero.",
             "i" = "Declare zeros with {.arg missingAs}: {.code missingAs =
-                   \"zero\"} makes them non-detects, {.code missingAs =
-                   \"NA\"} keeps them as measured values."
+                \"zero\"} makes them non-detects, {.code missingAs =
+                \"NA\"} keeps them as measured values."
         ))
     }
     labels <- unname(tokens)
@@ -218,9 +218,9 @@ NULL
     if (any(clash)) {
         .mastroAbort(c(
             "{.arg tokens} names {(.joinQuoted(ids[clash]))} are the same
-             number with different labels.",
+            number with different labels.",
             "i" = "A cell that arrives as that number would get the label
-                   declared first; give the number one label."
+                declared first; give the number one label."
         ))
     }
 }
@@ -506,14 +506,14 @@ NULL
     hasComma <- commas$cells > 0L
     commaAdvice <- if (hasComma) {
         c("i" = "If the file uses decimal commas, set {.code decimal = \",\"};
-                 if the commas separate thousands (as in {.code 1,234}), remove
-                 them in the file.")
+                if the commas separate thousands (as in {.code 1,234}), remove
+                them in the file.")
     }
     if (texts$cells == 0L) {
         .mastroAbort(c(
             paste0(
                 "{commas$cells} value cell(s)", where, " look like numbers
-                 with a decimal comma, e.g. {(.firstText(commas))}."
+                with a decimal comma, e.g. {(.firstText(commas))}."
             ),
             commaAdvice
         ))
@@ -522,18 +522,18 @@ NULL
     .mastroAbort(c(
         paste0(
             "{texts$cells} value cell(s)", where, " hold text that is not a
-             number and is not declared."
+            number and is not declared."
         ),
         "x" = "{texts$distinct} distinct text(s), most frequent first:",
         .textBullets(lines),
         if (hasComma) {
             c("x" = "{commas$cells} cell(s) look like numbers with a decimal
-                     comma, e.g. {(.firstText(commas))}.")
+                    comma, e.g. {(.firstText(commas))}.")
         },
         "i" = "Declare what each text means with {.arg tokens}, e.g.
-               {.code {(.tokensExample(texts))}}: names are the texts as
-               written in the file, values are labels, one of
-               {.val {(.tokenLabels)}}.",
+            {.code {(.tokensExample(texts))}}: names are the texts as
+            written in the file, values are labels, one of
+            {.val {(.tokenLabels)}}.",
         commaAdvice
     ))
 }
@@ -547,15 +547,15 @@ NULL
         "x" = "{texts$distinct} distinct text(s), most frequent first:",
         .textBullets(lines),
         "i" = "Convert these cells to numbers (or to {.code NA} where a value
-               is missing) before building the object, or read the file with
-               {.code readTable()} and declare what each text means with
-               {.arg tokens}.",
+            is missing) before building the object, or read the file with
+            {.code readTable()} and declare what each text means with
+            {.arg tokens}.",
         if (commas$cells > 0L) {
             c("i" = "{commas$cells} of them look like numbers with a decimal
-                     comma, e.g. {(.firstText(commas))}: convert them, or read
-                     the file with {.code readTable(decimal = \",\")}; if the
-                     commas separate thousands (as in {.code 1,234}), remove
-                     them.")
+                    comma, e.g. {(.firstText(commas))}: convert them, or read
+                    the file with {.code readTable(decimal = \",\")}; if the
+                    commas separate thousands (as in {.code 1,234}), remove
+                    them.")
         }
     ))
 }

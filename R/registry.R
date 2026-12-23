@@ -528,7 +528,9 @@ NULL
 #' listMethods()
 #' ex <- exampleData()
 #' listMethods(x = ex)
-listMethods <- function(step = NULL, x = NULL, qcSamples = NULL) {
+listMethods <- function(
+    step = NULL, x = NULL, qcSamples = NULL, batch = "batch"
+) {
     entries <- .registryEntries(step)
     table <- .entriesToDataFrame(entries)
     if (is.null(x) || nrow(table) == 0L) {
@@ -561,7 +563,7 @@ listMethods <- function(step = NULL, x = NULL, qcSamples = NULL) {
         mastroObj, rec$layers, from = NULL, stepBackScaled = FALSE
     )
     checks <- lapply(entries, function(entry) {
-        .listingAvailability(mastroObj, entry, readRow, qcSamples)
+        .listingAvailability(mastroObj, entry, readRow, qcSamples, batch)
     })
     table$available <- vapply(checks, `[[`, logical(1), "ok")
     table$reason <- vapply(checks, `[[`, character(1), "reason")
@@ -573,7 +575,9 @@ listMethods <- function(step = NULL, x = NULL, qcSamples = NULL) {
 ## `.resolveLayer()`, which warns and resets the step's warning
 ## log), then the data requirements and that layer's values, then whether
 ## the form that would run needs a log base the layer does not record.
-.listingAvailability <- function(x, spec, layerRow, qcSamples = NULL) {
+.listingAvailability <- function(
+    x, spec, layerRow, qcSamples = NULL, batchCol = "batch"
+) {
     violation <- .detectOrderViolation(
         spec, layerRow$name, layerRow$scale, .splitSteps(layerRow$steps)
     )
@@ -585,7 +589,8 @@ listMethods <- function(step = NULL, x = NULL, qcSamples = NULL) {
         ))
     }
     avail <- .evaluateMethodAvailability(
-        x, spec, from = layerRow$name, qcSamples = qcSamples
+        x, spec, from = layerRow$name, qcSamples = qcSamples,
+        batchCol = batchCol
     )
     if (!isTRUE(avail$ok)) {
         return(avail)

@@ -28,19 +28,20 @@ test_that("five or more held-out QCs produce the expected scores and margin", {
     ## Known answer under within-batch pooled held-out QC RSD with
     ## deduplicated multi-batch bootstrap draws (5 held-out QCs across 2
     ## batches of 5 and 4 QCs): scores, intervals of the differences from
-    ## the best, margin, and top group.
+    ## the best, margin, and top group. The folds of the smaller batch fit
+    ## LOESS on 3 QCs with a gap, where the noise gain is bounded.
     res <- inTotalRun()
     tbl <- res$table
     expect_identical(tbl$candidate, c("none", "linear", "loess"))
     expect_equal(
-        tbl$primaryScore, c(17.76778142, 8.80505133, 14.11548706),
+        tbl$primaryScore, c(17.76778142, 8.80505133, 14.07591148),
         tolerance = 1e-8
     )
     expect_equal(
         tbl$ciLower, c(7.2138632796, 0, 2.7013519573), tolerance = 1e-8
     )
     expect_equal(
-        tbl$ciUpper, c(12.6067103305, 0, 7.5966626629), tolerance = 1e-8
+        tbl$ciUpper, c(12.6067103305, 0, 7.6515973028), tolerance = 1e-8
     )
     expect_equal(res$marginAbs, 0.8962730085, tolerance = 1e-8)
     expect_identical(res$topGroup, "linear")

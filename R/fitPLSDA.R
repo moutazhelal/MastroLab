@@ -798,6 +798,15 @@ NULL
 .nipalsConvTol <- 1e-7
 .permTieTol <- 100 * .nipalsConvTol
 
+.initMultiPLSU <- function(xK, yK) {
+    xy <- crossprod(xK, yK)
+    if (sum(xy^2) <= 1e-24) {
+        return(yK[, which.max(colSums(yK^2))])
+    }
+    ev <- eigen(crossprod(xy), symmetric = TRUE)$vectors[, 1L]
+    as.numeric(yK %*% ev)
+}
+
 .fastMultiPLS2 <- function(xTr, xTe, yFac, predI) {
     lvls <- levels(yFac)
     if (!.canFitFoldPLS(xTr)) {
@@ -825,7 +834,7 @@ NULL
     pMat <- matrix(0, ncol(xTr), k)
     cMat <- matrix(0, length(lvls), k)
     for (h in seq_len(k)) {
-        u <- yK[, 1L]
+        u <- .initMultiPLSU(xK, yK)
         th <- rep(0, nrow(xK))
         for (it in seq_len(40L)) {
             tOld <- th
@@ -1168,8 +1177,10 @@ NULL
             "x" = .cliLiteral(sprintf(
                 "%s Classes in the fewest blocks: %s.",
                 words[["why"]],
-                paste(sprintf("\"%s\" (%d)", names(fewest), fewest),
-                      collapse = ", ")
+                paste(
+                    sprintf("\"%s\" (%d)", names(fewest), fewest),
+                    collapse = ", "
+                )
             )),
             "i" = sprintf(
                 paste(
@@ -1335,16 +1346,17 @@ NULL
 ## so an exact permutation test over them cannot give a p-value below k / M.
 ## The stored p-values are estimated from random relabelings, each with its
 ## own random folds, and can fall below it; that is not more evidence.
-## Reported (NULL otherwise) for unblocked designs, nested designs with
-## repeated rows, and paired or crossover designs when k / M is above the
-## floor the number of permutations sets, 1 / (nPerm + 1). In a paired design
+## Reported (NULL otherwise) for unblocked designs, nested designs
+## (whether one or several rows per block), and paired or crossover designs
+## when k / M is above the floor the number of permutations sets,
+## 1 / (nPerm + 1). In a paired design
 ## with two classes every block holds both, so the mirror image (the classes
 ## swapped in every block) is also one of the arrangements (k = 2).
 .permutationLimit <- function(blockInfo, nPerm, yFac) {
     if (nPerm < 1L) {
         return(NULL)
     }
-    if (.hasRepeatedNestedRows(blockInfo)) {
+    if (!is.null(blockInfo) && identical(blockInfo$design, "betweenSubject")) {
         counts <- as.integer(table(droplevels(blockInfo$unitClass)))
         m <- .distinctBlockAssignments(counts)
         k <- .equivalentBlockAssignments(counts)
@@ -1372,8 +1384,9 @@ NULL
 ## "withinSubject" names the arrangements of cells within blocks (paired
 ## design); "none" names assignments of the classes to the samples (unblocked
 ## design).
-.permutationLimitText <- function(lim, block, pValues = NULL,
-                                  design = NULL) {
+.permutationLimitText <- function(
+    lim, block, pValues = NULL, design = NULL
+) {
     paired <- identical(design, "withinSubject")
     unblocked <- identical(design, "none")
     nM <- format(lim$nDistinctPermutations, big.mark = ",")
@@ -1422,8 +1435,9 @@ NULL
 ## The clause naming the stored p-values below the floor, as coming from
 ## the random folds and not evidence at that level; "" when none is.
 .belowFloorText <- function(lim, pValues) {
-    nms <- c(pQ2 = "p(Q2)", pDQ2 = "p(DQ2)", pAUROC = "p(AUROC)",
-             pBER = "p(BER)")
+    nms <- c(
+        pQ2 = "p(Q2)", pDQ2 = "p(DQ2)", pAUROC = "p(AUROC)", pBER = "p(BER)"
+    )
     p <- vapply(names(nms), function(nm) {
         if (nm %in% names(pValues)) {
             as.numeric(pValues[[nm]])[1L]
@@ -1535,10 +1549,10 @@ NULL
     pUse <- min(predI, maxComp)
     oUse <- if (orthoI > 0L) min(orthoI, maxComp) else 0L
     fit <- tryCatch(
-        suppressWarnings(ropls::opls(
+        .withoutWarning(ropls::opls(
             xTr, yTr, predI = pUse, orthoI = oUse, permI = 0, crossvalI = 1,
             scaleC = "center", fig.pdfC = "none", info.txtC = "none"
-        )),
+        ), "these variables will be removed"),
         error = function(e) NULL
     )
     vip <- if (is.null(fit)) numeric() else ropls::getVipVn(fit, orthoL = FALSE)
@@ -1579,7 +1593,7 @@ NULL
     if (nlevels(yTrue) == 2L) {
         v0 <- as.numeric(yTrue == posClass)
         v1 <- as.numeric(yPerm == posClass)
-        cVal <- suppressWarnings(stats::cor(v0, v1))
+        cVal <- stats::cor(v0, v1)
         return(if (is.finite(cVal)) abs(cVal) else 0)
     }
     mean(yTrue == yPerm)
@@ -1636,13 +1650,15 @@ NULL
     out
 }
 
+## The full model. `.warnRoplsDroppedFeatures()` reports the features that
+## ropls removes.
 .callRoplsEngine <- function(xScaled, yFac, pUse, oUse, modelType) {
     tryCatch(
-        suppressWarnings(ropls::opls(
+        .withoutWarning(ropls::opls(
             xScaled, yFac, predI = pUse, orthoI = oUse, permI = 0,
             crossvalI = 1, scaleC = "center",
             fig.pdfC = "none", info.txtC = "none"
-        )),
+        ), "these variables will be removed"),
         error = function(e) {
             .mastroAbort(
                 c(
@@ -1731,15 +1747,18 @@ NULL
 }
 
 .withheldCVAnova <- function() {
-    list(fStat = NA_real_, pVal = NA_real_, df1 = NA_integer_,
-         df2 = NA_integer_)
+    list(
+        fStat = NA_real_, pVal = NA_real_, df1 = NA_integer_,
+        df2 = NA_integer_
+    )
 }
 
 ## The plain sentence that says why, and where to look instead
 ## (`lead = FALSE` drops its opening clause). `design` is the stored
 ## `blockDesign`: in a paired design the specimen is a class within a block.
-.cvAnovaWithheldText <- function(block, lead = TRUE,
-                                 design = "betweenSubject", code = NULL) {
+.cvAnovaWithheldText <- function(
+    block, lead = TRUE, design = "betweenSubject", code = NULL
+) {
     if (identical(code, "pairedBlocks")) {
         why <- sprintf(
             paste(
@@ -2060,33 +2079,37 @@ print.mastroModelValidation <- function(x, ...) {
             indent = 2L, exdent = 4L
         ), sep = "\n")
     }
-    .printPermutationLines(x)
-    .printPretreatmentScope(x)
-    .printValidationUnit(x)
+    extraLines <- c(
+        .formatPermutationLines(x),
+        .formatPretreatmentScopeLines(x),
+        .formatValidationUnitLines(x)
+    )
+    if (length(extraLines) > 0L) {
+        cat(extraLines, sep = "\n")
+    }
     invisible(x)
 }
 
-.printValidationUnit <- function(x) {
+.formatValidationUnitLines <- function(x) {
     if (!is.null(x$block)) {
-        return(invisible(NULL))
+        return(character())
     }
-    cat(strwrap(
+    strwrap(
         paste0(
             "Validation unit: each row was treated as an independent ",
             "sample; pass `block` if subjects or specimens were ",
             "measured more than once."
         ),
         width = 78, indent = 2L, exdent = 4L
-    ), sep = "\n")
-    invisible(NULL)
+    )
 }
 
-.printPretreatmentScope <- function(x) {
+.formatPretreatmentScopeLines <- function(x) {
     hasLayer <- is.character(x$layer) &&
         length(x$layer) == 1L &&
         nzchar(x$layer)
     layerPart <- if (hasLayer) sprintf(" (\"%s\"; ", x$layer) else " ("
-    cat(strwrap(
+    strwrap(
         paste0(
             "CV scope: feature scaling is fitted inside each ",
             "cross-validation training fold, while the steps that ",
@@ -2095,43 +2118,42 @@ print.mastroModelValidation <- function(x, ...) {
             "whole matrix before cross-validation."
         ),
         width = 78, indent = 2L, exdent = 4L
-    ), sep = "\n")
-    invisible(NULL)
+    )
 }
 
 ## The permutation line of print(); when `overfitted` is NA (stored floor
 ## above 0.05 and CV Q2 > 0) the line says that overfitting cannot be judged,
 ## with the floor.
-.printPermutationLines <- function(x) {
+.formatPermutationLines <- function(x) {
     s <- x$summary
     lim <- x$permutationLimit
-    if (is.na(s$overfitted)) {
+    lines <- if (is.na(s$overfitted)) {
         flTxt <- ""
         if (!is.null(lim)) {
             flTxt <- sprintf(" (floor %.4g)", lim$minAttainableP)
         }
-        cat(strwrap(sprintf(
+        strwrap(sprintf(
             paste(
                 "Perm (%d): p(AUROC) = %.4g | p(Q2) = %.4g | overfitted:",
                 "cannot be judged%s"
             ),
             s$nPerm, s$pAUROC, s$pQ2, flTxt
-        ), width = 78, indent = 2L, exdent = 4L), sep = "\n")
+        ), width = 78, indent = 2L, exdent = 4L)
     } else {
-        cat(sprintf(
-            "  Perm (%d): p(AUROC) = %.4g | p(Q2) = %.4g | overfitted: %s\n",
+        sprintf(
+            "  Perm (%d): p(AUROC) = %.4g | p(Q2) = %.4g | overfitted: %s",
             s$nPerm, s$pAUROC, s$pQ2, if (s$overfitted) "YES" else "no"
-        ))
+        )
     }
     if (!is.null(lim)) {
-        cat(strwrap(
+        lines <- c(lines, strwrap(
             paste("Perm floor:", .permutationLimitText(
                 lim, x$block, s, x$blockDesign
             )),
             width = 78, indent = 2L, exdent = 4L
-        ), sep = "\n")
+        ))
     }
-    invisible(NULL)
+    lines
 }
 
 .warnSupervisedOverfit <- function(
@@ -2184,8 +2206,9 @@ print.mastroModelValidation <- function(x, ...) {
     list(overfit = TRUE, warnings = wOv)
 }
 
-.permutationFloorWarningText <- function(modelType, name, cvRes, permRes,
-                                         lim, block = NULL, design = NULL) {
+.permutationFloorWarningText <- function(
+    modelType, name, cvRes, permRes, lim, block = NULL, design = NULL
+) {
     more <- if (identical(design, "withinSubject")) {
         sprintf(
             paste(

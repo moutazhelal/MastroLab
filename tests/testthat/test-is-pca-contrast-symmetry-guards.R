@@ -84,11 +84,10 @@ test_that("lipidClassIS and pooled IS warn when a standard is missing", {
     expect_match(wClass[1L], "PC", fixed = TRUE)
     expect_match(wClass[1L], "every internal standard of that class",
                  fixed = TRUE)
-    expect_match(wClass[1L], "left uncorrected", fixed = TRUE)
+    expect_match(wClass[1L], "set to missing (NA)", fixed = TRUE)
     expect_false(grepl("remaining measured standard", wClass[1L], fixed = TRUE))
-    rawM <- SummarizedExperiment::assay(xClass, "raw")
     normM <- SummarizedExperiment::assay(yClass, "normalized")
-    expect_equal(normM[1L, "S02"], rawM[1L, "S02"], tolerance = 1e-6)
+    expect_true(is.na(normM[1L, "S02"]))
 
     xPool <- makeMissingISFixture(dropOneIS = TRUE)
     wPool <- character()

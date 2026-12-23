@@ -426,13 +426,13 @@ NULL
     fRow <- robObj$featureSummary[featId, , drop = FALSE]
     share <- if (isTRUE(robObj$useWeights)) {
         sprintf(
-            "Weighted sig share = %.0f%% (unweighted %.0f%%, %.2f effective)",
-            100 * fRow$weightedPropSig, 100 * fRow$propSig, robObj$kEffective
+            "Weighted sig share = %.0f%% (unweighted %.0f%%)",
+            100 * fRow$weightedPropSig, 100 * fRow$propSig
         )
     } else {
         sprintf(
-            "Sig share = %.0f%% (weighted %.0f%%, %.2f effective)",
-            100 * fRow$propSig, 100 * fRow$weightedPropSig, robObj$kEffective
+            "Sig share = %.0f%% (weighted %.0f%%)",
+            100 * fRow$propSig, 100 * fRow$weightedPropSig
         )
     }
     if (!isTRUE(all.equal(alphaUse, robObj$alpha))) {
@@ -555,6 +555,7 @@ NULL
 #' ex <- filterFeatures(ex, verbose = FALSE)
 #' ex <- assessRobustness(
 #'     ex, group = "group", contrast = c("treated", "control"),
+#'     covariates = "batch",
 #'     normalization = c("pqn", "median"),
 #'     transformation = c("log", "cubeRoot"),
 #'     verbose = FALSE
@@ -700,18 +701,20 @@ plotSpecCurve <- function(
     } else {
         sprintf(" | %d unassessable (< 2 measured in a group)", nLow)
     }
+    agrTxt <- .rankAgreementText(robObj)
     subTxt <- if (is.null(failTxt)) {
         sprintf(
-            "%d pipelines (%.2f effective) | %d robust, %d Janus%s",
-            length(robObj$okPipelines), robObj$kEffective,
+            "%d pipelines%s | %d robust, %d Janus%s",
+            length(robObj$okPipelines),
+            if (nzchar(agrTxt)) sprintf(" (%s)", agrTxt) else "",
             sum(df$classification == "robust"),
             sum(df$classification == "janus"),
             noMeasTxt
         )
     } else {
         sprintf(
-            "%s | %.2f effective | %d robust, %d Janus%s",
-            failTxt, robObj$kEffective,
+            "%s%s | %d robust, %d Janus%s",
+            failTxt, if (nzchar(agrTxt)) paste0(" | ", agrTxt) else "",
             sum(df$classification == "robust"),
             sum(df$classification == "janus"),
             noMeasTxt
@@ -824,6 +827,7 @@ plotSpecCurve <- function(
 #' ex <- filterFeatures(ex, verbose = FALSE)
 #' ex <- assessRobustness(
 #'     ex, group = "group", contrast = c("treated", "control"),
+#'     covariates = "batch",
 #'     normalization = c("pqn", "median"),
 #'     transformation = c("log", "cubeRoot"),
 #'     verbose = FALSE
@@ -1034,6 +1038,7 @@ plotRobustnessVolcano <- function(
 #' ex <- filterFeatures(ex, verbose = FALSE)
 #' ex <- assessRobustness(
 #'     ex, group = "group", contrast = c("treated", "control"),
+#'     covariates = "batch",
 #'     normalization = c("pqn", "median"),
 #'     transformation = c("log", "cubeRoot"),
 #'     verbose = FALSE
@@ -1114,21 +1119,23 @@ plotRobustnessHeatmap <- function(
     stats::setNames(pTbl$nSignificant[match(pipes, pTbl$pipeline)], pipes)
 }
 
-## The subtitle: the number of pipelines, their effective number and the
-## median pairwise index, as stored. When pipelines found nothing it says
-## how many: the stored index of two empty sets is 1, which says nothing
-## about agreement.
+## The subtitle: the number of pipelines, the median rank correlation of
+## their statistics and the median pairwise index, as stored. When
+## pipelines found nothing it says how many: the stored index of two empty
+## sets is 1, which says nothing about agreement.
 .overlapSubtitle <- function(robObj, od, nSig) {
     failTxt <- .failedPipelineCount(robObj)
+    agrTxt <- .rankAgreementText(robObj)
+    agrTxt <- if (nzchar(agrTxt)) paste0(" | ", agrTxt) else ""
     txt <- if (is.null(failTxt)) {
         sprintf(
-            "%d pipelines (%.2f effective) | median pairwise Jaccard = %.2f",
-            length(od$pipes), robObj$kEffective, od$medJac
+            "%d pipelines%s | median pairwise Jaccard = %.2f",
+            length(od$pipes), agrTxt, od$medJac
         )
     } else {
         sprintf(
-            "%s | %.2f effective | median pairwise Jaccard = %.2f",
-            failTxt, robObj$kEffective, od$medJac
+            "%s%s | median pairwise Jaccard = %.2f",
+            failTxt, agrTxt, od$medJac
         )
     }
     nEmpty <- sum(nSig == 0L, na.rm = TRUE)
@@ -1153,8 +1160,9 @@ plotRobustnessHeatmap <- function(
 #' direction, so a feature significant in two pipelines with opposite signs
 #' counts as a disagreement; for an omnibus test, the significant features.
 #' Each pipeline is named with its stored number of discoveries ("P01 (22)").
-#' The subtitle gives the number of pipelines, their effective number and
-#' the median pairwise index, and says how many pipelines found nothing:
+#' The subtitle gives the number of pipelines, the median rank correlation
+#' of their per-feature statistics and the median pairwise index, and says
+#' how many pipelines found nothing:
 #' the stored index of two empty sets is 1, which says nothing about
 #' agreement.
 #'
@@ -1193,6 +1201,7 @@ plotRobustnessHeatmap <- function(
 #' ex <- filterFeatures(ex, verbose = FALSE)
 #' ex <- assessRobustness(
 #'     ex, group = "group", contrast = c("treated", "control"),
+#'     covariates = "batch",
 #'     normalization = c("pqn", "median"),
 #'     transformation = c("log", "cubeRoot"),
 #'     verbose = FALSE
@@ -1392,6 +1401,7 @@ plotPipelineOverlap <- function(
 #' ex <- filterFeatures(ex, verbose = FALSE)
 #' ex <- assessRobustness(
 #'     ex, group = "group", contrast = c("treated", "control"),
+#'     covariates = "batch",
 #'     normalization = c("pqn", "median"),
 #'     transformation = c("log", "cubeRoot"),
 #'     verbose = FALSE

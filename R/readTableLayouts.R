@@ -10,8 +10,9 @@ NULL
 ## Stops when identifiers are empty (NA) or occur more than once (unless
 ## `repeats` are allowed, as in a long table); `where` says where each one
 ## is (a row, or a column). `extra`: lines added after the advice.
-.stopOnBadIds <- function(ids, where, title, advice, repeats = FALSE,
-                          extra = NULL) {
+.stopOnBadIds <- function(
+    ids, where, title, advice, repeats = FALSE, extra = NULL
+) {
     empty <- which(is.na(ids))
     dups <- unique(ids[!is.na(ids) & duplicated(ids) & !repeats])
     if (length(empty) == 0L && length(dups) == 0L) {
@@ -60,9 +61,10 @@ NULL
         return(sprintf("row %d", rows))
     }
     if (length(rows) > 5L) {
-        return(sprintf("rows %s and %d more",
-                       paste(rows[seq_len(5L)], collapse = ", "),
-                       length(rows) - 5L))
+        return(sprintf(
+            "rows %s and %d more",
+            paste(rows[seq_len(5L)], collapse = ", "), length(rows) - 5L
+        ))
     }
     sprintf("rows %s and %d", paste(utils::head(rows, -1L), collapse = ", "),
             utils::tail(rows, 1L))
@@ -261,8 +263,13 @@ NULL
 .abortManyBadValueIds <- function(tab, vPos, ids, dups, msg, first) {
     empty <- which(is.na(ids))
     counts <- vapply(dups, function(d) sum(ids %in% d), integer(1))
-    shown <- paste(sprintf("%s x %d", .showText(utils::head(dups, 5L)),
-                           utils::head(counts, 5L)), collapse = "; ")
+    shown <- paste(
+        sprintf(
+            "%s x %d", .showText(utils::head(dups, 5L)),
+            utils::head(counts, 5L)
+        ),
+        collapse = "; "
+    )
     if (length(dups) > 5L) {
         shown <- sprintf("%s; and %d more", shown, length(dups) - 5L)
     }
@@ -278,15 +285,16 @@ NULL
                             }))
         },
         if (length(dups) > 0L) {
-            c("x" = sprintf("%d identifier(s) occur more than once: %s.",
-                            length(dups), shown),
-              "i" = paste(
-                  "So many columns under one name usually mean that the real",
-                  "identifier stands in another header row (check",
-                  "`headerRows`), or that the file holds one group of columns",
-                  "per metabolite or sample, which this reader does not read",
-                  "as a whole."
-              ))
+            c("x" = sprintf(
+                "%d identifier(s) occur more than once: %s.",
+                length(dups), shown
+            ), "i" = paste(
+                "So many columns under one name usually mean that the real",
+                "identifier stands in another header row (check",
+                "`headerRows`), or that the file holds one group of columns",
+                "per metabolite or sample, which this reader does not read",
+                "as a whole."
+            ))
         },
         "i" = paste("Identifiers are never made unique by renaming.",
                     msg$advice),
@@ -407,13 +415,13 @@ NULL
     }
     .mastroAbort(c(
         "The column {(.columnLabel(tab, decl$pos[k]))} in
-         {.arg {decl$arg[k]}} is not constant within a {what}.",
+        {.arg {decl$arg[k]}} is not constant within a {what}.",
         "x" = "The {what} {(.showText(groupIds[varying[1L]]))} has
-               {(paste(.showText(unique(txt[group == varying[1L]])),
-               collapse = \", \"))} in it.",
+            {(paste(.showText(unique(txt[group == varying[1L]])),
+            collapse = \", \"))} in it.",
         "i" = "Columns in {.arg {decl$arg[k]}} describe the {what}: each
-               needs one cell for all rows of a {what}. Put a column that
-               varies in {.arg drop}."
+            needs one cell for all rows of a {what}. Put a column that
+            varies in {.arg drop}."
     ))
 }
 
@@ -427,8 +435,10 @@ NULL
     if (length(parts) == 1L) {
         return(as.character(parts))
     }
-    paste(paste(utils::head(parts, -1L), collapse = ", "), "and",
-          utils::tail(parts, 1L))
+    paste(
+        paste(utils::head(parts, -1L), collapse = ", "), "and",
+        utils::tail(parts, 1L)
+    )
 }
 
 ## Each pair that occurs more than once, counted once and listed once with
@@ -446,10 +456,10 @@ NULL
     }
     .mastroAbort(c(
         "{length(pairs)} (metabolite, sample) pair(s) occur more than once in
-         the long table: {shown}.",
+        the long table: {shown}.",
         "i" = "A long table holds one value per metabolite and sample. Check
-               the columns named in {.arg long}, or read one part of the
-               table with {.arg range}."
+            the columns named in {.arg long}, or read one part of the
+            table with {.arg range}."
     ))
 }
 
@@ -592,12 +602,12 @@ NULL
     }
     .mastroAbort(c(
         "{n} cell(s) where a name is expected hold an Excel error value:
-         {shown}.",
+        {shown}.",
         "x" = "An error value is not a name: it cannot name a column, a
-               metabolite or a sample.",
+            metabolite or a sample.",
         "i" = "Correct the cell in the workbook, or leave that row or column
-               outside the table (with {.arg range}, or a column with
-               {.arg drop})."
+            outside the table (with {.arg range}, or a column with
+            {.arg drop})."
     ))
 }
 
@@ -625,11 +635,11 @@ NULL
     }
     .mastroWarn(c(
         "{n} cell(s) of the table hold a formula whose result the workbook
-         does not store: {shown}.",
+        does not store: {shown}.",
         "i" = "readxl reads such a cell as empty, and it stays empty (a
-               missing value).",
+            missing value).",
         "i" = "Open the workbook in a spreadsheet program and save it again,
-               so that the results are stored, and read that file."
+            so that the results are stored, and read that file."
     ), class = "mastro_warning_input")
 }
 

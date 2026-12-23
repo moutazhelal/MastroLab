@@ -62,7 +62,7 @@ def compute_counts(repo_root: Path) -> tuple:
 # (pkgdown/github-assets-text.csv) both read it.
 CARD_WORDS = {
     "pill": "Metabolomics \u00d7 Astrolabe \u00b7 R Package",
-    "headline": "Navigate metabolomics by evidence.",
+    "headline": "Quality control, processing, and statistics for metabolomics.",
     "lead": (
         "Label-free method benchmarking, cross-pipeline multiverse robustness, "
         "journal-sized figures, and provenance-backed Methods text."
@@ -106,8 +106,10 @@ def build_card_html(width: int, height: int, tok: dict, logo_svg: str, disc_b64:
     teal_soft = tok["--ml-teal-soft"]
 
     w = {k: html.escape(v, quote=False) for k, v in CARD_WORDS.items()}
-    headline = w["headline"].replace("metabolomics by", "metabolomics<br>by").replace(
-        "evidence", '<span class="accent">evidence</span>'
+    headline = w["headline"].replace(
+        "processing, and", "processing,<br>and"
+    ).replace(
+        "metabolomics", '<span class="accent">metabolomics</span>'
     )
     sub = w["sub"].replace("MastroExperiment", "<code>MastroExperiment</code>")
 
@@ -143,7 +145,7 @@ def build_card_html(width: int, height: int, tok: dict, logo_svg: str, disc_b64:
     font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
   }}
   .pill-dot {{ width: 8px; height: 8px; border-radius: 50%; border: 2px solid {card_bg}; }}
-  h1 {{ font-size: 54px; line-height: 1.04; font-weight: 800; letter-spacing: -0.035em; color: {ink}; }}
+  h1 {{ font-size: 46px; line-height: 1.08; font-weight: 800; letter-spacing: -0.032em; color: {ink}; }}
   h1 .accent {{ color: {plum_text}; }}
   .lead {{ font-size: 20px; line-height: 1.42; color: {muted}; max-width: 560px; }}
   .stats {{ display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }}

@@ -61,6 +61,26 @@
     invisible(NULL)
 }
 
+## Appends any warnings raised after `.applyStep()` returned to the most recent
+## provenance record and clears `.warningLog` so nothing leaks to the next step.
+.appendPostStepWarnings <- function(x) {
+    msgs <- .warningLog$messages
+    .resetWarningLog()
+    if (length(msgs) == 0L) {
+        return(x)
+    }
+    rec <- S4Vectors::metadata(x)$mastroRecord
+    nProv <- length(rec$provenance)
+    if (nProv < 1L) {
+        return(x)
+    }
+    rec$provenance[[nProv]]$warnings <- unique(c(
+        rec$provenance[[nProv]]$warnings, msgs
+    ))
+    S4Vectors::metadata(x)$mastroRecord <- rec
+    x
+}
+
 .mastroWarn <- function(
     message,
     class = "mastro_warning_input"
@@ -78,6 +98,19 @@
             )
         }
     )
+}
+
+## Evaluates `expr` without the warnings whose message contains `text`; every
+## other warning is shown. For the one warning of a backend that MastroLab
+## reports in its own words (the packages it is used for do not translate
+## their messages). The texts are compared by bytes: the message can hold a
+## feature name that is not valid text in the session's encoding.
+.withoutWarning <- function(expr, text) {
+    withCallingHandlers(expr, warning = function(w) {
+        if (grepl(text, conditionMessage(w), fixed = TRUE, useBytes = TRUE)) {
+            invokeRestart("muffleWarning")
+        }
+    })
 }
 
 .mastroInform <- function(message, verbose = TRUE, class = NULL) {

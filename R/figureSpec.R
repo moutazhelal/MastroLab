@@ -1731,7 +1731,8 @@ setFigureDefaults <- function(..., reset = FALSE) {
 #' ex <- transformValues(ex, method = "log", verbose = FALSE)
 #' p <- plotFeature(ex, features = rownames(ex)[1:2], group = "group")
 #' ex <- testContrast(
-#'     ex, group = "group", contrast = c("treated", "control"), verbose = FALSE
+#'     ex, group = "group", contrast = c("treated", "control"),
+#'     covariates = "batch", verbose = FALSE
 #' )
 #' plotFeature(ex, topN = 2L, style = "journal")
 plotFeature <- function(
@@ -1824,13 +1825,21 @@ plotData <- function(plot) {
     if (!inherits(plot, "ggplot")) {
         .mastroAbort("`plot` must be a `ggplot2::ggplot` object.")
     }
-    if (inherits(plot, "patchwork") &&
-            !is.null(plot$patches) &&
-            length(plot$patches$plots) > 0L) {
-        subPlots <- c(plot$patches$plots, list(plot))
-        nms <- paste0("panel", seq_along(subPlots))
-        out <- lapply(subPlots, function(sp) as.data.frame(sp$data))
-        return(stats::setNames(out, nms))
+    if (inherits(plot, "patchwork")) {
+        leaves <- Filter(
+            function(sp) {
+                !inherits(sp, "spacer") && !inherits(sp$data, "waiver")
+            },
+            .patchworkLeafPanels(plot)
+        )
+        if (length(leaves) > 1L) {
+            nms <- paste0("panel", seq_along(leaves))
+            out <- lapply(leaves, function(sp) as.data.frame(sp$data))
+            return(stats::setNames(out, nms))
+        }
+        if (length(leaves) == 1L) {
+            return(as.data.frame(leaves[[1L]]$data))
+        }
     }
     as.data.frame(plot$data)
 }

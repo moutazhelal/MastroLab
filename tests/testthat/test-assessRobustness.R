@@ -647,10 +647,17 @@ test_that("warnings raised inside pipelines are re-raised and recorded", {
     ))
     msgs <- vapply(got$warnings, conditionMessage, character(1))
     flat <- gsub("[[:space:]]+", " ", msgs)
-    hit <- grepl(gsub("[[:space:]]+", " ", firstLine), flat, fixed = TRUE)
-    ## One warning for that message, naming both pipelines that share PQN.
-    expect_identical(sum(hit), 1L)
-    expect_match(flat[hit], "Raised inside 2 pipeline\\(s\\)")
+    flatFirst <- gsub("[[:space:]]+", " ", firstLine)
+    hitPqn <- grepl(flatFirst, flat, fixed = TRUE) &
+        grepl("methodInfo(\"pqn\")", flat, fixed = TRUE)
+    hitTot <- grepl(flatFirst, flat, fixed = TRUE) &
+        grepl("methodInfo(\"totalSum\")", flat, fixed = TRUE)
+    ## One warning for PQN (naming both pipelines sharing PQN) and one for
+    ## totalSum (naming both pipelines sharing totalSum).
+    expect_identical(sum(hitPqn), 1L)
+    expect_match(flat[hitPqn], "Raised inside 2 pipeline\\(s\\)")
+    expect_identical(sum(hitTot), 1L)
+    expect_match(flat[hitTot], "Raised inside 2 pipeline\\(s\\)")
 
     rob <- results(got$value, "robustness")
     wDf <- rob$pipelineWarnings

@@ -36,6 +36,7 @@
   --ml-nav-cut: #ffffff;
   --ml-dial-ink: #1a1a1a;
   --ml-dial-muted: #767282;
+  --ml-emblem-band: #f0ece2;
   --ml-hero-grad: linear-gradient(135deg, #fbf9fd 0%, #f3faf8 58%, #fdf9f4 100%);
   --ml-shadow-card: 0 1px 2px rgba(20, 19, 26, 0.04), 0 8px 24px rgba(20, 19, 26, 0.04);
   --ml-shadow-hover: 0 4px 12px rgba(147, 56, 154, 0.08), 0 14px 32px rgba(20, 19, 26, 0.07);
@@ -79,6 +80,7 @@
   --ml-nav-cut: #ffffff;
   --ml-dial-ink: #1a1a1a;
   --ml-dial-muted: #767282;
+  --ml-emblem-band: #f0ece2;
   --ml-hero-grad: linear-gradient(135deg, #fbf9fd 0%, #f3faf8 58%, #fdf9f4 100%);
   --ml-shadow-card: 0 1px 2px rgba(20, 19, 26, 0.04), 0 8px 24px rgba(20, 19, 26, 0.04);
   --ml-shadow-hover: 0 4px 12px rgba(147, 56, 154, 0.08), 0 14px 32px rgba(20, 19, 26, 0.07);
@@ -116,6 +118,7 @@
   --ml-nav-cut: #171b2a;
   --ml-dial-ink: #eeeaf5;
   --ml-dial-muted: #9b97b0;
+  --ml-emblem-band: #252236;
   --ml-hero-grad: linear-gradient(135deg, rgba(147, 56, 154, 0.16) 0%, rgba(18, 160, 140, 0.11) 60%, rgba(23, 27, 42, 0.96) 100%);
   --ml-shadow-card: 0 2px 6px rgba(0, 0, 0, 0.28), 0 12px 28px rgba(0, 0, 0, 0.22);
   --ml-shadow-hover: 0 6px 18px rgba(199, 104, 207, 0.16), 0 16px 36px rgba(0, 0, 0, 0.34);
@@ -463,6 +466,9 @@ pre a:hover {
    HOMEPAGE HERO
    ============================================================================ */
 .ml-hero-card.ml-hero-unified {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
   background: var(--ml-hero-grad);
   display: flex;
   flex-direction: column;
@@ -470,10 +476,36 @@ pre a:hover {
   padding: clamp(1.35rem, 1rem + 1.2vw, 1.85rem);
 }
 
+.ml-hero-art {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.ml-hero-art-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.ml-hero-emblem-group {
+  opacity: 0.94;
+  filter: drop-shadow(0 10px 26px rgba(20, 19, 26, 0.07));
+}
+
+[data-bs-theme="dark"] .ml-hero-emblem-group {
+  opacity: 0.9;
+  filter: drop-shadow(0 12px 30px rgba(0, 0, 0, 0.44));
+}
+
 .ml-hero-grid {
+  position: relative;
+  z-index: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(0, 0.85fr);
-  gap: clamp(1.15rem, 0.9rem + 1.2vw, 2rem);
+  grid-template-columns: minmax(0, 1.42fr) minmax(0, 0.78fr);
+  gap: clamp(1rem, 0.8rem + 1vw, 1.75rem);
   align-items: center;
 }
 
@@ -484,13 +516,15 @@ pre a:hover {
   min-width: 0;
 }
 
-.ml-hero-visual {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.7rem;
-  min-width: 0;
+.ml-hero-card.ml-hero-unified .ml-telemetry-strip {
+  position: relative;
+  z-index: 1;
+}
+
+.ml-hero-card.ml-hero-unified .ml-stat-pill {
+  background-color: color-mix(in oklab, var(--ml-card-bg) 90%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 .ml-hero-top {
@@ -501,10 +535,10 @@ pre a:hover {
 
 .ml-hero-title {
   margin: 0;
-  font-size: clamp(1.9rem, 1.25rem + 2.2vw, 3rem);
-  line-height: 1.06;
+  font-size: clamp(1.75rem, 1.2rem + 1.85vw, 2.65rem);
+  line-height: 1.08;
   font-weight: 800;
-  letter-spacing: -0.036em;
+  letter-spacing: -0.034em;
 }
 
 .ml-hero-lead {
@@ -593,16 +627,22 @@ pre a:hover {
   flex-direction: column;
   gap: 0.1rem;
   min-width: 0;
+  max-width: 100%;
+  flex: 1 1 100%;
 }
 
 .ml-install-bar code.ml-install-code {
+  display: block;
+  max-width: 100%;
   font-size: 0.88rem;
   font-weight: 600;
   color: var(--ml-ink);
   background: transparent;
   background-color: transparent;
   padding: 0;
+  white-space: normal;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .ml-copy-btn {
@@ -1838,11 +1878,17 @@ a:focus-visible,
   .ml-workflow-grid {
     grid-template-columns: 1fr;
   }
-  .ml-hero-visual {
-    padding-top: 0.25rem;
+  .ml-hero-art-svg {
+    height: 430px;
   }
-  .ml-multiverse-svg {
-    max-width: 248px;
+  .ml-hero-bg-lines {
+    opacity: 0.65;
+  }
+  .ml-hero-emblem-group {
+    opacity: 0.12;
+  }
+  [data-bs-theme="dark"] .ml-hero-emblem-group {
+    opacity: 0.16;
   }
   .ml-pillars-grid {
     grid-template-columns: 1fr;
@@ -1860,6 +1906,10 @@ a:focus-visible,
 @media (max-width: 575.98px) {
   .ml-card {
     padding: 1.1rem;
+  }
+  .ml-install-bar code.ml-install-code {
+    font-size: 0.78rem;
+    word-break: break-all;
   }
   .ml-telemetry-strip {
     grid-template-columns: 1fr;

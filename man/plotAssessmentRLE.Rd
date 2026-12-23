@@ -127,8 +127,11 @@ keep every sample.}
 \value{
 A \code{ggplot2::ggplot} object. \code{plotData()} returns the stored
 summaries, one row per sample and candidate (\code{method}), with
-\code{sampleType} and \code{injectionOrder}. The RLE summary columns are
-\code{rleMedian}, \code{rleLow}, and \code{rleHigh}.
+\code{sampleType} and \code{injectionOrder} (the place along the run: when the
+run order starts again in every batch, the batches of the assessment are
+placed one after the other; \code{assessNormalization()} takes them from the
+column \code{batch}). The RLE summary columns are \code{rleMedian}, \code{rleLow}, and
+\code{rleHigh}.
 }
 \description{
 Draws, for each candidate of a method assessment, the stored median

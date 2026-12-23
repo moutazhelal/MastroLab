@@ -52,7 +52,9 @@ rank-based tests, use \code{"wilcoxon"} (for \code{"contrast"}) or \code{"kruska
 (for \code{"anova"}).}
 
 \item{covariates}{Optional character vector of covariate columns in
-\code{colData(x)} adjusted jointly when \code{method = "limma"}.}
+\code{colData(x)} adjusted jointly when \code{method = "limma"}. Include \code{"batch"}
+when the samples come from several batches. Numbers, dates and text enter
+the model as described in \code{?testContrast}.}
 
 \item{block}{Optional subject/blocking column in \code{colData(x)}.}
 
@@ -94,7 +96,18 @@ the Spearman rank correlation matrix \code{R} of per-pipeline statistics.
 identical clones and \code{G} for \code{G} uncorrelated clone blocks. It equals
 \code{K} when all off-diagonal sample correlations are <= 0 (the
 large-feature limit for independent pipelines, whereas positive
-finite-sample correlation noise yields values below \code{K}).}
+finite-sample correlation noise yields values below \code{K}). With \code{K}
+pipelines of mean pairwise similarity \code{s} it is about
+\code{K / (1 + (K - 1) * s)}, which stays close to 1 whenever the pipelines
+rank the features alike (1.04 for 48 pipelines at a similarity of
+0.96). It is
+stored with the weights and is not a summary of how much the pipelines
+differ; read \code{rankCorMatrix} and \code{jaccardMatrix} for that. Because
+inverse-similarity weights down-weight clusters of concordant pipelines,
+a single aberrant or poorly calibrated pipeline that disagrees with the
+rest receives the largest weight; keep \code{useWeights = FALSE} as the
+primary summary and inspect \code{weights} and \code{rankCorMatrix} whenever
+enabling \code{useWeights = TRUE}.}
 
 \item{trend, robust}{Logical scalars forwarded to \code{limma::eBayes()} (\code{TRUE} by
 default).}
@@ -144,7 +157,8 @@ Procrustes and VIP rank concordance.
 Per-feature columns in \code{results(x, paste0(name, "_features"))}.
 \itemize{
 \item \code{classification} and \code{status}: each feature is classed as \code{"robust"}
-(significant with the same sign in at least \code{minProp} of pipelines),
+(significant with the same sign in at least \code{minProp} of pipelines; see
+"What a robust call means" below),
 \code{"pipelineSensitive"} (significant in at least one pipeline but fewer than
 \code{minProp}), \code{"janus"} (significant with opposite signs in different
 pipelines), \code{"nonSignificant"} (significant in none), \code{"unassessable"}
@@ -186,19 +200,53 @@ for each direction from one-sided \emph{p}-values and combined as
 \code{adjustMethod}. For a contrast, \code{pcAdjPValue} tests an effect in the same
 direction in at least \code{u} of \code{K} pipelines. A feature classified as
 \code{"janus"} has at least one significant pipeline in the opposite
-direction, so filter on \code{classification == "robust"}.
-\item Effect summaries (\code{medianEffect}, \code{iqrEffect}, \code{minEffect}, \code{maxEffect})
-cover pipelines on one scale. Those pipelines are listed in
-\code{results(x, name)$commensuratePipelines}. Commensurate pipelines share
+direction, so filter on \code{classification == "robust"}. Because the
+Bonferroni multiplier \code{K - u + 1} grows linearly with \code{K} at fixed
+\code{minProp}, adding many correlated pipelines makes \code{pcPValue} more
+conservative even when the proportion of significant pipelines stays
+unchanged.
+\item Effect summaries (\code{medianEffect}, \code{iqrEffect}, \code{minEffect}, \code{maxEffect},
+\code{vibrationRatio}) cover pipelines on one scale. Those pipelines are listed
+in \code{results(x, name)$commensuratePipelines}. Commensurate pipelines share
 the same effect column, tested layer scale, transformation, recorded
-log base, and log offset as the reference pipeline. Effects on different
-scales or different log offsets are never pooled: for example
-Hodges-Lehmann shifts (\code{hlShift}) of log2, log10 and glog layers, or
-log2 layers with distinct offsets, stay apart.
+log base, and log offset as the reference pipeline. If the effect of the
+reference is not a difference of plain logarithms (for example after a
+glog or cube-root transformation) but that of another pipeline is, they
+share those of the first such pipeline instead (\code{"log2FC"} before other
+log bases). Effects on different scales or different log offsets are never
+pooled: for example Hodges-Lehmann shifts (\code{hlShift}) of log2, log10 and
+glog layers, or log2 layers with distinct offsets, stay apart. For
+contrasts with at least two commensurate pipelines, \code{vibrationRatio}
+divides the cross-pipeline effect range (\code{maxEffect - minEffect}) by the
+median per-pipeline 95\% confidence-interval width, measuring specification
+uncertainty directly against within-pipeline sampling uncertainty (smaller
+than 1 means analytical variation is narrower than a typical confidence
+interval).
 }
+
+What a robust call means. A \code{"robust"} call states that the pipelines
+that ran agree on a feature. Every pipeline is run on the same samples, so
+the call is a sensitivity analysis of the processing choices (Steegen et
+al. 2016): it shows whether a finding depends on one of them. It does not
+measure sampling variation and is therefore no statement that the finding
+would be seen again in other samples, or on how likely it is to be true.
+A feature whose adjusted \emph{p}-values lie close to \code{alpha} can change class
+between \code{"robust"} and \code{"pipelineSensitive"} although the pipelines rank
+it alike.
 
 Run-level outputs recorded in \code{results(x, name)}.
 \itemize{
+\item \code{rankCorMatrix}, \code{jaccardMatrix}, \code{medianRankCor}, and \code{medianJaccard}:
+how far the pipelines that ran agree, pair by pair. \code{rankCorMatrix} holds
+the Spearman rank correlation of their per-feature statistics (\code{NA} when
+a pair's correlation is undefined), \code{jaccardMatrix} holds the Jaccard
+index of their significant sets (features with their direction for a
+contrast; \code{1.0} when both sets are empty), and \code{medianRankCor} /
+\code{medianJaccard} store their off-diagonal medians. \code{print()} displays both
+medians (noting when every pipeline had zero discoveries), and the stored
+sentence reports the median rank correlation. The two can differ:
+pipelines that rank the features alike can still return different lists,
+because features near \code{alpha} fall on either side of it.
 \item \code{pipelineTable}: one row per pipeline with \code{status} and \code{reason}.
 Inherited provenance flags appear in \code{usesLabels} and \code{invalidOrder}. Every
 pipeline is label-using when a filter chose the object's features with
@@ -213,6 +261,9 @@ pipeline's hash plus the shared hash of tested features and samples.
 
 Pipelines that fail are reported in a warning and are not part of the
 shares; the stored sentence states how many of the attempted pipelines ran.
+Marginal Type-II \code{eta2Percent} shares in \code{stepVariance} are exact orthogonal
+decompositions on balanced factorial grids; on unbalanced custom pipeline
+sets the stage shares and \code{residualInteraction} need not sum to 100\%.
 When custom pipelines vary two or more stages in lockstep (rank-deficient
 stage design), non-identifiable marginal Type-II shares in \code{stepVariance}
 are reported as \code{NA}, including \code{residualInteraction} when residual
@@ -273,6 +324,7 @@ ex <- assessRobustness(
     ex,
     group = "group",
     contrast = c("treated", "control"),
+    covariates = "batch",
     normalization = c("pqn", "mdfc"),
     transformation = c("log", "glog"),
     verbose = FALSE

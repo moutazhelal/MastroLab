@@ -145,13 +145,21 @@ group, \code{pValue = NA}) is drawn separately on a gray \code{"NA"} margin and 
 never framed as called. Every label is read from the stored result.
 }
 \details{
-Detected or not has few possible outcomes per feature, so many features
-fall on one square: points would lie on top of each other, which is why
-the result is drawn as counts.
+The more samples a group has, the smaller the squares. With more than 12
+samples in a group the frames carry no number and the caption names the
+listed features alone. With more than 24, the squares are too narrow for a
+count: each occupied square is drawn as a point in the color of its count,
+with a dark ring around those that hold a called feature. \code{plotData()}
+returns the counts in every case.
 
-Defaults of this plot: square cells (\code{aspect = FALSE} frees them) and the
-color bar below the panel with whole numbers (every count up to six, a few
-round numbers beyond). Cells in plasma, by the square root of the count
+In small groups, detected or not has few possible outcomes per feature, so
+many features fall on one square: a point per feature would hide the
+others, which is why the result is drawn as counts.
+
+Defaults of this plot: square cells, or a square panel of points
+(\code{aspect = FALSE} frees either), and the color bar below the panel with
+whole numbers (every count up to six, a few round numbers beyond). Cells
+and points in plasma, by the square root of the count
 (viridis with \code{palette = "viridis"}); each count in dark charcoal or white,
 whichever reads better on its cell. Around separate cards or discs, the
 frame is a dark charcoal outline. On touching tiles, where it lies on the

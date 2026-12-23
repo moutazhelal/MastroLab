@@ -53,3 +53,20 @@ test_that("twoPart message and help do not offer from = 'imputed'", {
     )
     expect_no_match(helpTxt, 'from = "imputed"', fixed = TRUE)
 })
+
+test_that("absent values are not put down to a filter", {
+    ex <- simulateMetabolomics(nFeatures = 30L, seed = 3L)
+    ex$osmolality <- 300 + seq_len(ncol(ex))
+    ex$osmolality[which(ex$sampleType == "study")[2L]] <- NA
+    ex <- suppressWarnings(normalizeSamples(
+        ex, method = "measuredFactor", factorColumn = "osmolality",
+        verbose = FALSE
+    ))
+    txt <- paste(testthat::capture_messages(testDetection(
+        ex, contrast = c("treated", "control"), method = "twoPart",
+        nPermutations = 99L
+    )), collapse = " ")
+    txt <- gsub("[[:space:]]+", " ", txt)
+    expect_match(txt, "have no value in layer \"normalized\"", fixed = TRUE)
+    expect_no_match(txt, "their features were set aside", fixed = TRUE)
+})

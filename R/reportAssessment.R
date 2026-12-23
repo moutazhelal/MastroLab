@@ -82,7 +82,8 @@ NULL
     localRmd <- file.path(workDir, "assessment-report.Rmd")
     file.copy(tplPath, localRmd, overwrite = TRUE)
 
-    rmarkdown::render(
+    ## render() adds ".html" to a name without an extension.
+    outPath <- rmarkdown::render(
         input = localRmd,
         output_file = basename(outAbs),
         output_dir = dirname(outAbs),
@@ -90,7 +91,7 @@ NULL
         envir = new.env(parent = globalenv()),
         quiet = isTRUE(quiet)
     )
-    normalizePath(outAbs, mustWork = TRUE)
+    normalizePath(outPath, mustWork = TRUE)
 }
 
 #' Assemble or render an HTML method-assessment report

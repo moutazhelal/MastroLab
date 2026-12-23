@@ -296,48 +296,68 @@ NULL
     )
 }
 
-.loessCurveDegree <- function(nPts, degVal) {
-    useDeg <- !is.null(degVal) && is.numeric(degVal) &&
-        length(degVal) == 1L && degVal %in% c(0, 1, 2)
-    if (useDeg) {
-        return(min(as.integer(degVal), if (nPts >= 4L) 2L else 1L))
+## Settings of the LOESS curve to draw: those recorded with a LOESS
+## correction (a record without `maxNoiseGain` is of a fit made without that
+## limit), and the defaults of `correctDrift()` otherwise.
+.curveLoessSettings <- function(prov) {
+    settings <- list(span = 0.75, degree = 2L, maxNoiseGain = 1)
+    if (!identical(prov$method, "loess")) {
+        return(settings)
     }
-    if (nPts >= 8L) 2L else 1L
+    settings$maxNoiseGain <- Inf
+    learned <- prov$learned
+    if (length(learned) > 0L && is.list(learned[[1L]])) {
+        learned <- learned[[1L]]
+    }
+    recorded <- c(prov$parameters, learned)
+    for (nm in names(settings)) {
+        if (!is.null(recorded[[nm]])) {
+            settings[[nm]] <- recorded[[nm]]
+        }
+    }
+    settings
 }
 
-.predictOneBatchCurve <- function(sub, method, spanVal, degVal = NULL) {
-    if (nrow(sub) < 3L || length(unique(sub$injectionOrder)) < 3L) {
+.batchCurveRows <- function(sub, injectionOrder, value) {
+    data.frame(
+        injectionOrder = injectionOrder, value = value,
+        batch = sub$batch[1L], panel = sub$panel[1L],
+        stringsAsFactors = FALSE
+    )
+}
+
+.linearBatchCurve <- function(sub) {
+    if (length(unique(sub$injectionOrder)) < 3L) {
         return(NULL)
     }
     gridX <- seq(
         min(sub$injectionOrder), max(sub$injectionOrder), length.out = 40L
     )
-    predY <- tryCatch({
-        if (identical(method, "linear")) {
-            fit <- stats::lm(value ~ injectionOrder, data = sub)
-            as.numeric(stats::predict(
-                fit, newdata = data.frame(injectionOrder = gridX)
-            ))
-        } else {
-            deg <- .loessCurveDegree(nrow(sub), degVal)
-            spUse <- max(spanVal, (deg + 1.5) / nrow(sub))
-            fit <- suppressWarnings(stats::loess(
-                value ~ injectionOrder, data = sub, span = spUse, degree = deg
-            ))
-            as.numeric(stats::predict(
-                fit, newdata = data.frame(injectionOrder = gridX)
-            ))
-        }
-    }, error = function(e) rep(NA_real_, length(gridX)))
-    ok <- is.finite(predY)
-    if (!any(ok)) {
+    origin <- mean(sub$injectionOrder)
+    fit <- stats::lm(
+        value ~ position,
+        data = data.frame(
+            value = sub$value, position = sub$injectionOrder - origin
+        )
+    )
+    .batchCurveRows(sub, gridX, as.numeric(stats::predict(
+        fit, newdata = data.frame(position = gridX - origin)
+    )))
+}
+
+## LOESS curve of one batch at its injections, from the routine
+## `correctDrift()` fits with: same QCs, positions, degree, span and limit on
+## the noise gain. `NULL` where that routine removes no trend.
+.loessBatchCurve <- function(sub, injections, settings) {
+    at <- sort(unique(injections))
+    fit <- .fitSingleLoessRow(
+        sub$value, sub$injectionOrder, at, settings$span,
+        as.integer(settings$degree), maxNoiseGain = settings$maxNoiseGain
+    )
+    if (is.na(fit$degree)) {
         return(NULL)
     }
-    data.frame(
-        injectionOrder = gridX[ok], value = predY[ok],
-        batch = sub$batch[1L], panel = sub$panel[1L],
-        stringsAsFactors = FALSE
-    )
+    .batchCurveRows(sub, at, fit$dev + stats::median(sub$value))
 }
 
 .resolveCurveFitSubset <- function(x, dfBefore, method, params, fitQcIds) {
@@ -366,38 +386,134 @@ NULL
     list(mask = dfBefore$sampleType == "pooledQC", label = "pooled QCs")
 }
 
-.fitBatchDriftCurve <- function(
-    x, dfBefore, method, params, fitQcIds = NULL
-) {
+## The samples a recorded correction was made with (some may have been
+## excluded since), or the active samples when no correction is recorded.
+.curveSamples <- function(x, prov) {
+    used <- if (.isSingleString(prov$output)) {
+        S4Vectors::metadata(x)$mastroRecord$processedSets[[prov$output]]
+    }
+    idx <- match(used$samples, colnames(x))
+    idx <- idx[!is.na(idx)]
+    if (length(idx) > 0L) idx else which(.activeSamples(x))
+}
+
+## The feature's values in the pre-correction layer for those samples, with
+## the batches the correction used.
+.curveTable <- function(x, featId, lay, batch, panel) {
+    cd <- SummarizedExperiment::colData(x)
+    idx <- .curveSamples(x, lay$prov)
+    ord <- .featureRunPositions(x, lay$prov, batch)$at[idx]
+    batch <- .curveBatchColumn(lay$prov, batch)
+    idx <- idx[is.finite(ord)]
+    data.frame(
+        sampleId = colnames(x)[idx], injectionOrder = ord[is.finite(ord)],
+        batch = .featureOrderBatches(cd, batch, idx),
+        sampleType = .sampleRoles(x)[idx],
+        panel = rep(panel, length(idx)),
+        value = .featureLayerPlotVals(x, lay$before, featId, idx)$plotVal,
+        stringsAsFactors = FALSE
+    )
+}
+
+.fitBatchDriftCurve <- function(x, featId, lay, batch, panel) {
     empty <- data.frame(
         injectionOrder = numeric(), value = numeric(),
         batch = character(), panel = factor()
     )
-    fitInfo <- .resolveCurveFitSubset(x, dfBefore, method, params, fitQcIds)
-    qc <- dfBefore[fitInfo$mask & is.finite(dfBefore$value), , drop = FALSE]
-    if (nrow(qc) < 3L) {
-        return(list(df = empty, label = fitInfo$label))
-    }
-    spanVal <- if (!is.null(params$span) && is.numeric(params$span)) {
-        params$span
-    } else {
-        0.75
-    }
-    degVal <- if (identical(method, "loess") && is.list(params)) {
-        params$degree
-    } else {
-        NULL
-    }
-    rows <- lapply(unique(qc$batch), function(b) {
-        sub <- qc[qc$batch == b, , drop = FALSE]
-        .predictOneBatchCurve(
-            sub[order(sub$injectionOrder), , drop = FALSE],
-            method, spanVal, degVal = degVal
-        )
+    df <- .curveTable(x, featId, lay, batch, panel)
+    method <- .orDefault(lay$prov$method, "loess")
+    fitInfo <- .resolveCurveFitSubset(
+        x, df, method, lay$prov$parameters,
+        .featureOrderFitQcIds(lay$prov, df$sampleId)
+    )
+    isFit <- fitInfo$mask & is.finite(df$value)
+    settings <- .curveLoessSettings(lay$prov)
+    rows <- lapply(unique(df$batch[isFit]), function(b) {
+        inBatch <- df$batch == b
+        sub <- df[isFit & inBatch, , drop = FALSE]
+        if (identical(method, "linear")) {
+            .linearBatchCurve(sub)
+        } else {
+            .loessBatchCurve(sub, df$injectionOrder[inBatch], settings)
+        }
     })
     rows <- Filter(Negate(is.null), rows)
-    df <- if (length(rows) == 0L) empty else do.call(rbind, rows)
-    list(df = df, label = fitInfo$label)
+    list(
+        df = if (length(rows) == 0L) empty else do.call(rbind, rows),
+        label = fitInfo$label, method = method
+    )
+}
+
+## Whether one number of the run order stands for samples of several batches.
+.sharesNumbers <- function(ord, batch) {
+    anyDuplicated(unique(data.frame(ord = ord, batch = batch))$ord) > 0L
+}
+
+## The batches in the order of the run, by their first injection. If the run
+## order starts again in every batch, the numbers do not tell which batch was
+## measured first, and the batches stay as they come in the table: that is so
+## when one starts before the middle of the batch that would precede it.
+.batchesAlongRun <- function(ord, batch) {
+    found <- unique(batch)
+    batch <- match(batch, found)
+    inRun <- unique(batch[order(ord)])
+    if (.sharesNumbers(ord, batch)) {
+        first <- vapply(inRun, function(b) min(ord[batch == b]), numeric(1))
+        middle <- vapply(
+            inRun, function(b) stats::median(ord[batch == b]), numeric(1)
+        )
+        if (any(first[-1L] < middle[-length(middle)])) {
+            inRun <- seq_along(found)
+        }
+    }
+    found[inRun]
+}
+
+## The place of every sample along the run in a figure, with the title of the
+## axis. If batches share numbers, as when the run order starts again in every
+## batch, they are placed one after the other. `shown` (a mask or indices)
+## names the samples that decide.
+.runPositions <- function(ord, batch, shown = TRUE) {
+    ord <- as.numeric(ord)
+    counts <- rep(FALSE, length(ord))
+    counts[shown] <- TRUE
+    counts <- counts & is.finite(ord)
+    batch <- match(batch, unique(batch))
+    if (!.sharesNumbers(ord[counts], batch[counts])) {
+        return(list(at = ord, label = "Injection order"))
+    }
+    inRun <- .batchesAlongRun(ord[counts], batch[counts])
+    ends <- vapply(
+        inRun, function(b) range(ord[counts & batch == b]), numeric(2)
+    )
+    before <- cumsum(c(0, ends[2L, ] - ends[1L, ] + 1))[seq_along(inRun)]
+    own <- match(batch, inRun)
+    list(
+        at = ord - ends[1L, own] + 1 + before[own],
+        label = "Injection order (batches one after the other)"
+    )
+}
+
+## The same for the sample table of an object; `batchCol` may be absent.
+.runPositionsOf <- function(cd, batchCol, shown) {
+    .runPositions(
+        cd$injectionOrder,
+        .featureOrderBatches(cd, batchCol, seq_len(nrow(cd))), shown
+    )
+}
+
+## The places in a figure of a feature: of the active samples and of those the
+## correction was made with, whose batches count.
+.featureRunPositions <- function(x, prov, batch) {
+    .runPositionsOf(
+        SummarizedExperiment::colData(x), .curveBatchColumn(prov, batch),
+        union(which(.activeSamples(x)), .curveSamples(x, prov))
+    )
+}
+
+## The batches of a correction, or those of the figure if there is none.
+.curveBatchColumn <- function(prov, batch) {
+    if (is.null(prov)) batch else .orDefault(prov$parameters$batch, "batch")
 }
 
 .batchBoundaries <- function(ord, batchVec) {
@@ -432,11 +548,14 @@ NULL
     out
 }
 
-.featureOrderAppearance <- function(df, fo, hasImputed = FALSE) {
+## `groups`: the levels of the grouping column in the order every plot
+## colors them (.groupLevels()), of which the study samples' are taken.
+.featureOrderAppearance <- function(
+    df, fo, hasImputed = FALSE, groups = .groupLevels(df$group)
+) {
     isStudy <- df$sampleType == "study"
     gVals <- as.character(df$group)
-    stGrps <- gVals[isStudy & !is.na(gVals)]
-    gLvls <- if (length(stGrps) > 0L) sort(unique(stGrps)) else character()
+    gLvls <- intersect(groups, gVals[isStudy])
     cls <- ifelse(isStudy & !is.na(gVals), gVals, df$sampleType)
     rLvls <- .roleOrder(setdiff(unique(cls), gLvls))
     gCols <- if (length(gLvls) > 0L) {
@@ -560,10 +679,19 @@ NULL
     roles == "pooledQC"
 }
 
+.featureOrderBatches <- function(cd, batch, idx) {
+    if (.isSingleString(batch) && batch %in% colnames(cd)) {
+        as.character(cd[[batch]][idx])
+    } else {
+        rep("1", length(idx))
+    }
+}
+
 .featureOrderTable <- function(x, featId, lay, batch, group) {
     cd <- SummarizedExperiment::colData(x)
     actIdx <- which(.activeSamples(x))
-    ord <- as.numeric(cd$injectionOrder[actIdx])
+    run <- .featureRunPositions(x, lay$prov, batch)
+    ord <- run$at[actIdx]
     keepOrd <- is.finite(ord)
     actIdx <- actIdx[keepOrd]
     ord <- ord[keepOrd]
@@ -574,16 +702,13 @@ NULL
         )
     }
     sampIds <- colnames(x)[actIdx]
-    batchVec <- if (.isSingleString(batch) && batch %in% colnames(cd)) {
-        as.character(cd[[batch]][actIdx])
-    } else {
-        rep("1", length(actIdx))
-    }
+    batchVec <- .featureOrderBatches(cd, batch, actIdx)
     grpVec <- if (.isSingleString(group) && group %in% colnames(cd)) {
         as.character(cd[[group]][actIdx])
     } else {
         rep(NA_character_, length(actIdx))
     }
+    grpLvls <- if (.isSingleString(group)) .groupLevels(cd[[group]])
     roles <- .sampleRoles(x)[actIdx]
     befVals <- .featureLayerPlotVals(x, lay$before, featId, actIdx)
     fitQcIds <- .featureOrderFitQcIds(lay$prov, sampIds)
@@ -625,7 +750,8 @@ NULL
     df$panel <- factor(df$panel, levels = panelLvls)
     list(
         df = df, befLbl = befLbl, panelLvls = panelLvls,
-        yLab = befVals$yLab, ord = ord, batchVec = batchVec,
+        xLab = run$label, yLab = befVals$yLab, ord = ord, batchVec = batchVec,
+        groupLvls = grpLvls,
         fitQcIds = fitQcIds
     )
 }
@@ -658,9 +784,11 @@ NULL
 #' Draws one metabolite's intensity along `colData(x)$injectionOrder` with
 #' vertical dashed batch boundaries, study groups distinguished by color and
 #' shape, pooled QCs drawn last as solid dark triangles, and a per-batch drift
-#' curve in the pre-correction panel (the fitted linear or LOESS curve for
-#' those methods, and a LOESS reference trend otherwise). When a
-#' drift-corrected layer is
+#' curve in the pre-correction panel. After `correctDrift(method = "loess")`
+#' or `"linear"` this is the curve the correction removed: LOESS is drawn at
+#' the injections, with the degree, span and noise-gain limit the correction
+#' used. Otherwise it is a LOESS reference trend with the default settings of
+#' `correctDrift()`. When a drift-corrected layer is
 #' present (or named via `after`), the corrected panel is shown beside it (two
 #' columns at widths above 115 mm; stacked vertically at single-column width)
 #' on a shared y-axis.
@@ -670,7 +798,9 @@ NULL
 #' (held-out) drift predictions on that feature, never from the QCs to which
 #' the drift curve was fitted. When `correctDrift()` was run with substitute
 #' QCs via `qcSamples`, those recorded substitute QCs are honored automatically
-#' for both the fitted drift curve and the held-out QC RSD. Values recorded as
+#' for both the fitted drift curve and the held-out QC RSD. When the run order
+#' starts again in every batch, the batches are placed one after the other.
+#' Values recorded as
 #' non-measured in `valueStatus(x)` that have been filled by imputation are
 #' marked as `x` and noted in the subtitle and legend, matching `plotFeature()`.
 #'
@@ -690,8 +820,8 @@ NULL
 #'     default; ignored when absent).
 #'
 #' @return A `ggplot2::ggplot` object. `plotData()` returns one row per sample
-#'     and panel with `sampleId`, `injectionOrder`, `batch`, `group`,
-#'     `sampleType`, `panel`, and `value`.
+#'     and panel with `sampleId`, `injectionOrder` (the place along the run),
+#'     `batch`, `group`, `sampleType`, `panel`, and `value`.
 #'
 #' @section What it needs:
 #' - A `MastroExperiment` with `colData(x)$injectionOrder`. For a before/after
@@ -750,18 +880,18 @@ plotFeatureOrder <- function(
     shownImp <- impMask & .samplesShown(tbl$df$sampleType, showRoles)
     nImpShown <- length(unique(tbl$df$sampleId[shownImp]))
     hasImp <- any(shownImp)
-    app <- .featureOrderAppearance(keep(tbl$df), fo, hasImputed = hasImp)
-    curveMethod <- if (!is.null(lay$prov)) lay$prov$method else "loess"
-    curveParams <- if (!is.null(lay$prov)) lay$prov$parameters else list()
+    app <- .featureOrderAppearance(
+        keep(tbl$df), fo, hasImputed = hasImp, groups = tbl$groupLvls
+    )
     curveRes <- .fitBatchDriftCurve(
-        x, tbl$df[tbl$df$panel == tbl$befLbl, , drop = FALSE],
-        curveMethod, curveParams, fitQcIds = tbl$fitQcIds
+        x, featId, lay, batch,
+        panel = factor(tbl$befLbl, levels = tbl$panelLvls)
     )
     curveDf <- curveRes$df
     bounds <- .batchBoundaries(tbl$ord, tbl$batchVec)
     nBatches <- length(unique(tbl$batchVec[!is.na(tbl$batchVec)]))
     subTxt <- .featureOrderSubtitle(
-        nBatches, nrow(curveDf) > 0L, curveMethod,
+        nBatches, nrow(curveDf) > 0L, curveRes$method,
         fitLabel = curveRes$label, nImp = nImpShown
     )
     ncolLay <- if (length(tbl$panelLvls) > 1L && fo$spec$width > 115) 2L else 1L
@@ -799,7 +929,7 @@ plotFeatureOrder <- function(
         ggplot2::facet_wrap(~panel, ncol = ncolLay) +
         ggplot2::labs(
             title = sprintf("Feature %s over the run", featId),
-            subtitle = subTxt, x = "Injection order", y = tbl$yLab
+            subtitle = subTxt, x = tbl$xLab, y = tbl$yLab
         )
     .finishFigure(
         p, fo, "qc",

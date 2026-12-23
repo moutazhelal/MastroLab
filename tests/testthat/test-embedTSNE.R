@@ -62,6 +62,15 @@ test_that("the documented perplexity rule is the one the code applies", {
         MastroLab:::.resolveTsnePerplexity(5, 15L),
         class = "mastro_error_input"
     )
+    ## The messages give the value as it was given, and a limit that is valid.
+    expect_message(
+        MastroLab:::.resolveTsnePerplexity(NULL, 21L), "allow at most 6\\.66\\."
+    )
+    expect_error(
+        MastroLab:::.resolveTsnePerplexity(6.67, 21L),
+        "perplexity = 6.67` is too large .*must be <= 6\\.66"
+    )
+    expect_identical(MastroLab:::.resolveTsnePerplexity(6.66, 21L), 6.66)
 })
 
 test_that("embedTSNE says when it lowers the perplexity", {

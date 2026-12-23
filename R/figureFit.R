@@ -1365,7 +1365,7 @@ NULL
 }
 
 .coverPickOrder <- function(rawVals, most) {
-    vals <- suppressWarnings(as.numeric(rawVals))
+    vals <- as.numeric(rawVals)
     n <- length(rawVals)
     ord <- if (length(vals) == n && all(is.finite(vals))) {
         order(vals)
@@ -1526,8 +1526,9 @@ NULL
 ## stay at least `gap` points apart across `spanPt`. Returns `most` (Inf when
 ## all fit, else >= 2), `tooTight` (TRUE when even two labels fall below 1.5 pt
 ## apart), and `minTwoSpan` (minimum `spanPt` for those two labels to clear).
-.fitTickCount <- function(breaks, labels, spanPt, el, gap, lims = NULL,
-                          bold = FALSE) {
+.fitTickCount <- function(
+    breaks, labels, spanPt, el, gap, lims = NULL, bold = FALSE
+) {
     none <- list(most = Inf, tooTight = FALSE, minTwoSpan = 0)
     if (is.null(el) || !isTRUE(spanPt > 0) || length(labels) < 2L) {
         return(none)
@@ -1567,8 +1568,9 @@ NULL
     .fitColorbarRange(origPt, targetPt, cb, el, canThin)
 }
 
-.capColorbarGuide <- function(g, capPt, pos, cb = NULL, el = NULL,
-                              canThin = TRUE) {
+.capColorbarGuide <- function(
+    g, capPt, pos, cb = NULL, el = NULL, canThin = TRUE
+) {
     if (!inherits(g, "GuideColourbar") || pos %in% c("left", "right")) {
         return(NULL)
     }
@@ -1654,8 +1656,9 @@ NULL
     list(done = FALSE, el = el)
 }
 
-.tickRoomXInfo <- function(thm, width, ticks, inPatchwork, isNumbers,
-                           breaks = NULL, lims = NULL) {
+.tickRoomXInfo <- function(
+    thm, width, ticks, inPatchwork, isNumbers, breaks = NULL, lims = NULL
+) {
     chk <- .tickRoomXElement(thm, width, inPatchwork, isNumbers)
     if (chk$done) {
         return(chk$out)
@@ -1675,8 +1678,9 @@ NULL
 ## How many tick labels a continuous horizontal floating axis inside a combined
 ## figure has room for without neighboring labels touching (at least two, or
 ## NULL outside combined figures / continuous axes so all labels stay).
-.tickRoomX <- function(thm, width, ticks, inPatchwork, isNumbers,
-                       breaks = NULL, lims = NULL) {
+.tickRoomX <- function(
+    thm, width, ticks, inPatchwork, isNumbers, breaks = NULL, lims = NULL
+) {
     .tickRoomXInfo(
         thm, width, ticks, inPatchwork, isNumbers, breaks, lims
     )$most
@@ -1716,6 +1720,14 @@ NULL
         isTRUE(sg$params$check.overlap)
 }
 
+## Adds `sc` to a plot's scales in place of the scale of the same aesthetics,
+## which is taken out first: `add()` would do the same and announce it.
+.replaceScale <- function(scales, sc) {
+    scales$scales <- scales$scales[!scales$find(sc$aesthetics)]
+    scales$add(sc)
+    invisible(scales)
+}
+
 ## Omit blank-labeled breaks at build time when a user-supplied axis guide sets
 ## check.overlap = TRUE, without altering the guide (grid stops drawing labels
 ## after the first "" when check.overlap is TRUE).
@@ -1735,7 +1747,7 @@ NULL
         if (!identical(isTRUE(sc$mastroDropBlankBreaks), want)) {
             cp <- sc$clone()
             cp$mastroDropBlankBreaks <- want
-            suppressMessages(scales$add(cp))
+            .replaceScale(scales, cp)
             changed <- TRUE
         }
     }
@@ -1789,7 +1801,7 @@ NULL
             ggplot2::scale_y_continuous()
         }
         sc <- .withCover(sc, if (identical(axis, "y")) most else mostX)
-        suppressMessages(scales$add(sc))
+        .replaceScale(scales, sc)
     }
     pn$scales <- scales
     if ("x" %in% covered) {
@@ -1881,7 +1893,7 @@ NULL
         mult = c(below, .headroomExpansion(lines, el$size, height))
     )
     scales <- pn$scales$clone()
-    suppressMessages(scales$add(sc))
+    .replaceScale(scales, sc)
     pn$scales <- scales
     list(panel = pn, expand = sc$expand)
 }
@@ -2087,6 +2099,7 @@ NULL
     lay <- p$patches$layout
     grid <- .patchworkGrid(n, lay)
     share <- function(rel, k) {
+        ## Sizes that are not all numbers count as equal ones.
         rel <- suppressWarnings(as.numeric(rel))
         rel <- if (length(rel) == 0L || anyNA(rel)) 1 else rel
         rel <- rep_len(rel, k)

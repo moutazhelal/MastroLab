@@ -136,8 +136,11 @@ How the sample columns are found: only from those sample-information
 rows. The samples are the columns to the right of the label cell that are
 not marked \code{Average} / \code{Stdev}. Nothing is decided from a list of known
 column names, so feature-information columns added by newer MS-DIAL
-versions are never read as samples. A file without these rows, or with a
-column that is neither a sample nor a marked summary, stops the import.
+versions are never read as samples; non-empty annotation columns (such as
+\verb{Adduct type}, \code{Formula}, \code{Ontology}, \code{INCHIKEY}, \code{SMILES}, and scoring
+columns) are preserved in \code{rowData(x)} with disambiguated syntactic names.
+A file without these rows, or with a column that is neither a sample nor a
+marked summary, stops the import.
 
 The file's four sample-information rows are stored in \code{colData(x)} for you
 to map explicitly:

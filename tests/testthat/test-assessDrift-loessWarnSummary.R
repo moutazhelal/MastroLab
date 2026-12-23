@@ -150,3 +150,21 @@ test_that("non-loess and MastroLab warnings are never silenced", {
     )
     expect_length(pkgClean, 0L)
 })
+
+test_that("an undefined error of the smoother is counted, not leaked", {
+    inj <- c(11, 17, 36, 39, 40)
+    y <- c(102.8, 96.6, 96.5, 101.8, 103.8)
+    direct <- captureAllWarnings(
+        stats::loess(y ~ inj, span = 0.75, degree = 1L)
+    )
+    texts <- vapply(direct$warnings, conditionMessage, character(1))
+    skip_if_not(any(grepl("NaNs produced", texts, fixed = TRUE)))
+    tracker <- MastroLab:::.newLoessWarnTracker()
+    run <- captureAllWarnings(MastroLab:::.batchLoessSmoothRSD(
+        y, inj, loessTracker = tracker, methodId = "none", batchId = "B1"
+    ))
+    expect_length(run$warnings, 0L)
+    expect_identical(tracker$count, length(direct$warnings))
+    sm <- stats::fitted(direct$value)
+    expect_equal(run$value, 100 * stats::sd(sm) / mean(sm))
+})

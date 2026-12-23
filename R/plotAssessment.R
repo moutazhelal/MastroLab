@@ -715,8 +715,11 @@ plotAssessmentDifferences <- function(
 #'
 #' @return A `ggplot2::ggplot` object. `plotData()` returns the stored
 #'     summaries, one row per sample and candidate (`method`), with
-#'     `sampleType` and `injectionOrder`. The RLE summary columns are
-#'     `rleMedian`, `rleLow`, and `rleHigh`.
+#'     `sampleType` and `injectionOrder` (the place along the run: when the
+#'     run order starts again in every batch, the batches of the assessment are
+#'     placed one after the other; `assessNormalization()` takes them from the
+#'     column `batch`). The RLE summary columns are `rleMedian`, `rleLow`, and
+#'     `rleHigh`.
 #'
 #' @section What it needs:
 #' - An assessment that stored RLE summaries on `x` or given as a
@@ -775,7 +778,7 @@ plotAssessmentRLE <- function(
             ),
             subtitle = "Sample median RLE +/- 0.5 IQR",
             x = if (byRun) {
-                "Injection order"
+                .orDefault(df$runLabel[1L], "Injection order")
             } else {
                 "Sample (column index; no injection order recorded)"
             },
@@ -1077,7 +1080,10 @@ plotMeanSD <- function(
     df <- assessObj$plotData$symmetryData
     if (is.null(df) || nrow(df) == 0L) {
         .mastroAbort(
-            "`plotSymmetry()` requires `assessNormalization()` results.",
+            c(
+                "`plotSymmetry()` requires `assessNormalization()` results.",
+                "i" = "Run {.code x <- assessNormalization(x)} first."
+            ),
             class = "mastro_error_requirement"
         )
     }
@@ -1094,15 +1100,23 @@ plotMeanSD <- function(
     c("Balanced", "Outside expected band")
 }
 
-.symmetryPoints <- function(fo) {
+.symmetryPoints <- function(fo, position = NULL) {
     states <- .symmetryStates()
     cols <- .groupColors(states, fo$spec$palette, fo$opts$colors)
     name <- "Symmetry check"
-    list(
+    pts <- if (is.null(position)) {
         .geomPoints(
             fo, ggplot2::aes(fill = .data$flagged, shape = .data$flagged),
             shape = NULL, sizeScale = 1.15
-        ),
+        )
+    } else {
+        .geomPoints(
+            fo, ggplot2::aes(fill = .data$flagged, shape = .data$flagged),
+            shape = NULL, sizeScale = 1.15, position = position
+        )
+    }
+    list(
+        pts,
         .scaleGroupColors(
             cols, aesthetics = "fill", name = name, breaks = names(cols)
         ),
@@ -1111,6 +1125,40 @@ plotMeanSD <- function(
             name = name, breaks = names(cols)
         )
     )
+}
+
+.symmetryGroupSubtitleClause <- function(assessObj) {
+    sbg <- assessObj$diagnostics$symmetryByGroup
+    if (is.null(sbg)) {
+        return("")
+    }
+    modeTag <- function(m) {
+        if (!is.null(m) && nzchar(m)) sprintf(" (%s mode)", m) else ""
+    }
+    if (isTRUE(sbg$strong)) {
+        return(sprintf(
+            "; group symmetry differs%s (eta^2 = %.2f, p = %.2g)",
+            modeTag(sbg$mode), sbg$etaSquared, sbg$pValue
+        ))
+    }
+    bim <- sbg$bimodalShift
+    if (!is.null(bim) && isTRUE(bim$detected)) {
+        return(sprintf(
+            "; bimodal group shift detected%s (gap %.2f log2)",
+            modeTag(bim$mode), bim$peakGapLog2
+        ))
+    }
+    ""
+}
+
+## The study groups of a symmetry figure in the order every plot gives them:
+## the levels of the grouping column where `x` is the data object, and the
+## sorted labels where `x` is a stored assessment, which holds no column.
+.symmetryGroupLevels <- function(x, gName, groups) {
+    lvls <- if (!is.null(gName) && methods::is(x, "SummarizedExperiment")) {
+        .groupLevels(SummarizedExperiment::colData(x)[[gName]])
+    }
+    union(intersect(lvls, groups), .groupLevels(groups))
 }
 
 #' Symmetry factor of each study sample before normalization
@@ -1143,6 +1191,9 @@ plotMeanSD <- function(
 #' @param colors Colors of the two states: a vector named by state
 #'     (`"Balanced"`, `"Outside expected band"`), or an unnamed one
 #'     in that order. Overrides `palette`.
+#' @param byGroup Logical scalar (`FALSE` by default). When `TRUE`, groups the
+#'     study samples by their stored group label with per-group medians so
+#'     group-linked shifts in symmetry factors are visible directly.
 #'
 #' @return A `ggplot2::ggplot` object. `plotData()` returns the stored
 #'     factors: one row per study sample, with its position (`sampleOrder`),
@@ -1173,14 +1224,32 @@ plotSymmetry <- function(
     colors = NULL, palette = NULL, style = NULL, legend = NULL,
     fontSize = NULL, pointSize = NULL, pointAlpha = NULL, pointEdge = NULL,
     aspect = NULL, xlim = NULL, ylim = NULL, relabel = NULL, tag = NULL,
-    spec = NULL
+    spec = NULL, byGroup = FALSE
 ) {
     fo <- .figureOptions(environment())
+    .checkFlag(byGroup, "byGroup")
     assessObj <- .extractAssessmentObject(x, result = result)
     .checkUnrankedImputation(
         assessObj, "`plotSymmetry()`", "`plotAssessmentSummary()`"
     )
-    df <- .symmetryData(assessObj)
+    dfAll <- .symmetryData(assessObj)
+    df <- dfAll
+    if (isTRUE(byGroup)) {
+        hasGrp <- "group" %in% names(df) &&
+            any(!is.na(df$group) & nzchar(as.character(df$group)))
+        if (!hasGrp) {
+            .mastroAbort(
+                paste(
+                    "`plotSymmetry(byGroup = TRUE)` requires stored study",
+                    "group labels from `assessNormalization()`."
+                ),
+                class = "mastro_error_requirement"
+            )
+        }
+        df <- df[!is.na(df$group) & nzchar(as.character(df$group)), ,
+            drop = FALSE
+        ]
+    }
     medLo <- stats::median(df$expectedLower, na.rm = TRUE)
     medHi <- stats::median(df$expectedUpper, na.rm = TRUE)
     bandTxt <- if (is.finite(medLo) && is.finite(medHi)) {
@@ -1188,29 +1257,80 @@ plotSymmetry <- function(
     } else {
         ""
     }
-    p <- ggplot2::ggplot(
-        df, ggplot2::aes(x = .data$sampleOrder, y = .data$symmetryFactor)
-    ) +
-        ggplot2::geom_ribbon(
-            ggplot2::aes(
-                ymin = .data$expectedLower, ymax = .data$expectedUpper
-            ),
-            fill = "#94A3B8", alpha = 0.16, colour = NA
-        ) +
-        .referenceLines(fo, h = c(medLo, medHi)) +
-        .referenceLines(fo, h = 1.0, linetype = "dotted") +
-        .symmetryPoints(fo) +
-        ggplot2::labs(
-            title = paste(
-                "Sample symmetry factor before normalization (Low et al. 2024)"
-            ),
-            subtitle = sprintf(
-                "%d of %d study sample(s) outside expected symmetric band%s",
-                assessObj$diagnostics$symmetry$nOutside, nrow(df), bandTxt
-            ),
-            x = "Study sample index",
-            y = "Symmetry factor (above / below modal log2 ratio)"
+    nOut <- if (nrow(df) == nrow(dfAll)) {
+        assessObj$diagnostics$symmetry$nOutside
+    } else {
+        sum(
+            df$symmetryFactor < df$expectedLower |
+                df$symmetryFactor > df$expectedUpper,
+            na.rm = TRUE
         )
+    }
+    subTxt <- paste0(
+        sprintf(
+            "%d of %d study sample(s) outside expected symmetric band%s",
+            nOut, nrow(df), bandTxt
+        ),
+        .symmetryGroupSubtitleClause(assessObj)
+    )
+    if (isTRUE(byGroup)) {
+        gName <- assessObj$diagnostics$symmetryByGroup$groupColumn
+        df$groupFactor <- factor(
+            df$group, levels = .symmetryGroupLevels(x, gName, df$group)
+        )
+        xLab <- if (!is.null(gName) && nzchar(gName)) gName else "Study group"
+        p <- ggplot2::ggplot(
+            df,
+            ggplot2::aes(x = .data$groupFactor, y = .data$symmetryFactor)
+        ) +
+            ggplot2::annotate(
+                "rect", xmin = -Inf, xmax = Inf, ymin = medLo, ymax = medHi,
+                fill = "#94A3B8", alpha = 0.16, colour = NA
+            ) +
+            .referenceLines(fo, h = c(medLo, medHi)) +
+            .referenceLines(fo, h = 1.0, linetype = "dotted") +
+            ggplot2::stat_summary(
+                fun = stats::median, geom = "crossbar", width = 0.45,
+                linewidth = 0.5, colour = "#0F172A", na.rm = TRUE
+            ) +
+            .symmetryPoints(
+                fo,
+                position = ggplot2::position_jitter(
+                    width = 0.14, height = 0, seed = 1L
+                )
+            ) +
+            ggplot2::labs(
+                title = paste(
+                    "Sample symmetry factor by group before normalization",
+                    "(Low et al. 2024)"
+                ),
+                subtitle = subTxt,
+                x = xLab,
+                y = "Symmetry factor (above / below modal log2 ratio)"
+            )
+    } else {
+        p <- ggplot2::ggplot(
+            df, ggplot2::aes(x = .data$sampleOrder, y = .data$symmetryFactor)
+        ) +
+            ggplot2::geom_ribbon(
+                ggplot2::aes(
+                    ymin = .data$expectedLower, ymax = .data$expectedUpper
+                ),
+                fill = "#94A3B8", alpha = 0.16, colour = NA
+            ) +
+            .referenceLines(fo, h = c(medLo, medHi)) +
+            .referenceLines(fo, h = 1.0, linetype = "dotted") +
+            .symmetryPoints(fo) +
+            ggplot2::labs(
+                title = paste(
+                    "Sample symmetry factor before normalization",
+                    "(Low et al. 2024)"
+                ),
+                subtitle = subTxt,
+                x = "Study sample index",
+                y = "Symmetry factor (above / below modal log2 ratio)"
+            )
+    }
     drawn <- df$flagged[!is.na(df$symmetryFactor)]
     .finishFigure(
         p, fo, "assessment",

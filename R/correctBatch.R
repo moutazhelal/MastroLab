@@ -537,7 +537,8 @@ NULL
 ## below the method's registered minimum is refused before the backend runs,
 ## and any backend failure comes back as `mastro_error_backend`.
 .batchEigenMS <- function(
-    values, fitOn = seq_len(ncol(values)), groupVec = NULL, sampleRoles = NULL
+    values, fitOn = seq_len(ncol(values)), groupVec = NULL,
+    sampleRoles = NULL, stepWarnOnce = NULL
 ) {
     minFeatures <- .method("batch", "eigenMS")$minFeatures
     if (nrow(values) < minFeatures) {
@@ -563,7 +564,7 @@ NULL
     .callBackend("ProteoMM", "eigenMS", {
         .runEigenMSWorker(
             values, fitOn = fitOn, groupVec = groupVec,
-            sampleRoles = sampleRoles
+            sampleRoles = sampleRoles, stepWarnOnce = stepWarnOnce
         )
     })
 }
@@ -852,7 +853,8 @@ NULL
 #'     `"reference"` for concurrent reference materials; `"batchRatio"` also
 #'     accepts `"study"` in balanced QC-free cohorts. Methods `"limmaBatch"`,
 #'     `"combat"`, `"ruvIS"`, and `"eigenMS"` always fit on all active samples
-#'     and refuse a `fitOn` subset (`mastro_error_requirement`).
+#'     (`"eigenMS"` on those with a group label) and refuse a `fitOn` subset
+#'     (`mastro_error_requirement`).
 #' @param name Character string naming the new layer (`"batchCorrected"` by
 #'     default).
 #'

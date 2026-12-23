@@ -26,7 +26,8 @@ correctDrift(
 (required; call \code{listMethods("drift")} to inspect all 9 options).}
 
 \item{...}{Method-specific parameters checked against the chosen method's
-definition. Examples include \code{span}, \code{degree}, \code{k}, and \code{minFit}.
+definition. Examples include \code{span}, \code{degree}, \code{maxNoiseGain}, \code{k},
+and \code{minFit}.
 Other methods accept \code{spar}, \code{minQC}, \code{clusters}, or \code{ntree}.}
 
 \item{batch}{Character string naming a batch column in \code{colData(x)}
@@ -139,9 +140,27 @@ sample at the first and at the last injection of the run.
 \code{"loess"} fits a local quadratic (\code{degree = 2}) only where a batch holds
 at least 6 QC values, a local line with 3 to 5, and removes no trend for a
 feature with fewer than 3. It widens \code{span} where too few QCs would keep a
-positive weight. Every fallback is counted in one warning, and the log
-records the span and degree used (\code{learned$spanUsed}, \code{learned$degreeUsed},
-as ranges over the fits) next to the requested ones.
+positive weight. It also bounds the noise gain of the curve: the fitted
+value at an injection is a weighted sum of the QC values, and the sum of the
+squared weights is the variance of the fit in units of the variance of one
+QC measurement. This gain exceeds 1 where the local polynomial rests on
+barely more QCs than it has coefficients, and it grows far above 1 where
+the QCs with a positive weight all lie on one side of a sample (several
+QCs at the start of a run and the next one much later), because the
+polynomial is then extended to that sample. \code{"loess"} keeps it at or below
+\code{maxNoiseGain} (default \code{1}: the curve is nowhere noisier than a single QC
+measurement; at least 1) at every corrected injection, first by using a
+local line and then by widening the span, which moves the fit toward a
+straight line through the QCs of the batch. In batches with about 6 to 8
+QCs this can replace the local quadratic by a local line although the QCs
+are regularly spaced; \code{maxNoiseGain = Inf} switches the bound off. Every
+fallback is counted in one warning, and the log records the span, degree
+and noise gain used (\code{learned$spanUsed}, \code{learned$degreeUsed},
+\code{learned$noiseGainUsed}, as ranges over the fits) next to the requested
+ones. No other method has such a bound: \code{"linear"} extends its line beyond
+the outermost fitting samples, and \code{"qcRSC"}, \code{"notameSpline"} and
+\code{"clusterDrift"} fit their splines as the wrapped packages define them. They
+rely on pooled QCs that are spread over the whole batch.
 \code{"tGAM"} fits \code{mgcv::gam(..., family = mgcv::scat(), method = "REML")}
 with thin-plate basis dimension \code{k} (default \code{10L}). Per feature-batch, the
 basis dimension is capped at \code{min(k, max(3L, nUniq - 2L))}, where \code{nUniq}
@@ -179,6 +198,12 @@ Requires \code{colData(x)$injectionOrder} and pooled QCs
 (\code{colData(x)$sampleType == "pooledQC"} or \code{qcSamples}). Exceptions are
 \code{"none"} and \code{"linear"} with explicit \code{fitOn = "study"} on a non-confounded
 run order.
+
+The run order holds the position of each sample in the run (1, 2, 3, and so
+on). Numbers that start with year, month and day, such as \code{20250301080000}
+or \code{250301001}, jump at midnight and do not say how far apart two injections
+are. Where they jump within a batch, every method except \code{"none"} stops, and
+the message says how to give positions.
 }
 
 \examples{

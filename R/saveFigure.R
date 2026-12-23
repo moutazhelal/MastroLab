@@ -530,6 +530,9 @@ NULL
     is.character(lnk) && length(lnk) == 1L && !is.na(lnk) && nzchar(lnk)
 }
 
+## The copies and the renaming below report a failure by their value, which is
+## checked: the error then names the figure, where R's warning would name a
+## temporary file.
 .installSymlinkFigure <- function(stageFile, outAbs) {
     copied <- suppressWarnings(
         file.copy(stageFile, outAbs, overwrite = TRUE, copy.mode = FALSE)
@@ -559,9 +562,7 @@ NULL
         .abortFigureWriteError(outAbs)
     }
     if (!is.null(oldMode) && !is.na(oldMode)) {
-        suppressWarnings(
-            Sys.chmod(localTmp, mode = oldMode, use_umask = FALSE)
-        )
+        Sys.chmod(localTmp, mode = oldMode, use_umask = FALSE)
     }
     if (!isTRUE(suppressWarnings(file.rename(localTmp, outAbs)))) {
         direct <- suppressWarnings(file.copy(
@@ -706,6 +707,7 @@ NULL
     devId <- grDevices::dev.cur()
     on.exit(.closeDeviceAndRestore(devId, prevDev), add = TRUE)
     tryCatch({
+        ## Built to be measured: the warnings come when the figure is drawn.
         g <- suppressWarnings(
             patchwork::patchworkGrob(.stripRepelForMeasure(pwPlot))
         )
@@ -781,6 +783,8 @@ NULL
     list(plot = pw, pm = pm)
 }
 
+## Whether a patchwork fits the size `cand`, tried only to suggest a size in
+## the error: warnings about a size nobody asked for are not shown.
 .patchworkCandFits <- function(plot, sp, applyTheme, cand, hasScatter) {
     spTry <- sp
     spTry$width <- cand[1L]
@@ -834,8 +838,9 @@ NULL
     sprintf("figureSpec(%s)", paste(parts, collapse = ", "))
 }
 
-.suggestPatchworkSize <- function(plot, sp, applyTheme, dims, hasScatter,
-                                  bounds) {
+.suggestPatchworkSize <- function(
+    plot, sp, applyTheme, dims, hasScatter, bounds
+) {
     cands <- .patchworkSizeCandidates(sp, dims, bounds$maxW, bounds$maxH)
     for (cand in cands) {
         if (.patchworkCandFits(plot, sp, applyTheme, cand, hasScatter)) {
@@ -863,6 +868,39 @@ NULL
     all(is.finite(pm)) && pm[["wMm"]] >= minReq && pm[["hMm"]] >= minReq
 }
 
+## The relative sizes of a patchwork layout that leave its panels no room: text
+## that is not a number, an infinite value, or zeros only.
+.unusableLayoutSizes <- function(plot) {
+    lay <- plot$patches$layout
+    Filter(function(nm) {
+        rel <- lay[[nm]]
+        if (is.null(rel) || grid::is.unit(rel)) {
+            return(FALSE)
+        }
+        rel <- utils::type.convert(as.character(rel), as.is = TRUE)
+        rel <- rel[!is.na(rel)]
+        length(rel) > 0L &&
+            (!is.numeric(rel) || any(is.infinite(rel)) || all(rel == 0))
+    }, c("widths", "heights"))
+}
+
+.abortLayoutSizes <- function(plot, sizes) {
+    given <- vapply(sizes, function(nm) {
+        paste(nm, "=", deparse1(plot$patches$layout[[nm]]))
+    }, character(1))
+    .mastroAbort(
+        c(
+            "The relative sizes in the layout leave no room for the panels.",
+            "x" = .cliLiteral(paste0("Given: `", given, "`.", collapse = " ")),
+            "i" = paste(
+                "Give {.arg {sizes}} of {.fn patchwork::plot_layout} as",
+                "finite numbers above 0, for example {.code c(2, 1)}."
+            )
+        ),
+        class = "mastro_error_input"
+    )
+}
+
 .checkPatchworkRoom <- function(plot, ready, sp, applyTheme) {
     if (!.isPatchworkContainer(ready$plot)) {
         return(invisible(ready))
@@ -877,6 +915,10 @@ NULL
     if (.patchworkRoomOk(checked$pm, hasScatter) &&
             !.patchworkTicksTooTight(ready$plot)) {
         return(invisible(ready))
+    }
+    sizes <- .unusableLayoutSizes(ready$plot)
+    if (length(sizes) > 0L) {
+        .abortLayoutSizes(ready$plot, sizes)
     }
     bounds <- .patchworkSizeBounds(sp)
     sug <- .suggestPatchworkSize(
@@ -1002,8 +1044,9 @@ NULL
     embeddedFont <- .inspectEmbeddedFont(outAbs, fmt, fallback = resolvedFont)
     fontName <- if (!is.null(embeddedFont)) embeddedFont else resolvedFont
     if (fmt %in% c("png", "tiff")) {
-        wPx <- as.integer(round(wIn * sp$dpi))
-        hPx <- as.integer(round(hIn * sp$dpi))
+        ## The bitmap devices drop the fraction of a pixel.
+        wPx <- as.integer(wIn * sp$dpi)
+        hPx <- as.integer(hIn * sp$dpi)
         return(sprintf(
             paste(
                 "Saved %s figure (%.1f x %.1f mm, %d x %d px at %d dpi,",
@@ -1150,21 +1193,22 @@ saveFigure <- function(
     outAbs <- file.path(
         normalizePath(outDir, mustWork = TRUE), basename(file)
     )
-    preWarns <- list()
+    warnState <- new.env(parent = emptyenv())
+    warnState$list <- list()
     fitted <- withCallingHandlers(
         {
             ready <- .saveReadyPlot(plot, sp, applyTheme, measurePanels = FALSE)
             .applyNaturalHeight(plot, ready, sp, applyTheme)
         },
         warning = function(w) {
-            preWarns[[length(preWarns) + 1L]] <<- w
+            warnState$list[[length(warnState$list) + 1L]] <- w
             invokeRestart("muffleWarning")
         }
     )
     ready <- fitted$ready
     sp <- fitted$spec
     ready <- .checkPatchworkRoom(plot, ready, sp, applyTheme)
-    for (w in preWarns) {
+    for (w in warnState$list) {
         warning(w)
     }
     .warnFigureLegibility(ready$spec, raster = fmt %in% c("png", "tiff"))

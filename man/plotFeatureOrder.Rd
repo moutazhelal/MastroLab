@@ -142,16 +142,18 @@ keep every sample.}
 }
 \value{
 A \code{ggplot2::ggplot} object. \code{plotData()} returns one row per sample
-and panel with \code{sampleId}, \code{injectionOrder}, \code{batch}, \code{group},
-\code{sampleType}, \code{panel}, and \code{value}.
+and panel with \code{sampleId}, \code{injectionOrder} (the place along the run),
+\code{batch}, \code{group}, \code{sampleType}, \code{panel}, and \code{value}.
 }
 \description{
 Draws one metabolite's intensity along \code{colData(x)$injectionOrder} with
 vertical dashed batch boundaries, study groups distinguished by color and
 shape, pooled QCs drawn last as solid dark triangles, and a per-batch drift
-curve in the pre-correction panel (the fitted linear or LOESS curve for
-those methods, and a LOESS reference trend otherwise). When a
-drift-corrected layer is
+curve in the pre-correction panel. After \code{correctDrift(method = "loess")}
+or \code{"linear"} this is the curve the correction removed: LOESS is drawn at
+the injections, with the degree, span and noise-gain limit the correction
+used. Otherwise it is a LOESS reference trend with the default settings of
+\code{correctDrift()}. When a drift-corrected layer is
 present (or named via \code{after}), the corrected panel is shown beside it (two
 columns at widths above 115 mm; stacked vertically at single-column width)
 on a shared y-axis.
@@ -162,7 +164,9 @@ printed in the After panel header is computed strictly from leave-one-QC-out
 (held-out) drift predictions on that feature, never from the QCs to which
 the drift curve was fitted. When \code{correctDrift()} was run with substitute
 QCs via \code{qcSamples}, those recorded substitute QCs are honored automatically
-for both the fitted drift curve and the held-out QC RSD. Values recorded as
+for both the fitted drift curve and the held-out QC RSD. When the run order
+starts again in every batch, the batches are placed one after the other.
+Values recorded as
 non-measured in \code{valueStatus(x)} that have been filled by imputation are
 marked as \code{x} and noted in the subtitle and legend, matching \code{plotFeature()}.
 }

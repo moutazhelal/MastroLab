@@ -175,7 +175,7 @@ NULL
 .asMastro <- function(x, requireRecord = TRUE) {
     if (methods::is(x, "MastroExperiment")) {
         ## Refreshes parent S4 slots and rejects unsupported record formats.
-        x <- BiocGenerics::updateObject(x, verbose = TRUE, check = FALSE)
+        x <- BiocGenerics::updateObject(x, verbose = FALSE, check = FALSE)
         .validateMastro(x)
         if (isTRUE(requireRecord)) {
             .checkRecordIntegrity(x)

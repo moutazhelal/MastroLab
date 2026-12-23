@@ -498,15 +498,19 @@ test_that("totalSum sums only features observed in every sample", {
         class = "mastro_error_requirement"
     )
 
-    ## Through the verb the count lands in the provenance, per ion mode.
+    ## Through the verb the count lands in the provenance, per ion mode,
+    ## excluding blank and dilutionQC injections from the completeness mask.
     ex <- exampleData()
     nSum <- normalizeSamples(ex, method = "totalSum", verbose = FALSE)
     learned <- provenance(nSum)$learned[[nrow(provenance(nSum))]]
     raw <- SummarizedExperiment::assay(ex, "raw")
     pos <- SummarizedExperiment::rowData(ex)$ionMode == "positive"
+    nonBlank <- !(SummarizedExperiment::colData(ex)$sampleType %in% c(
+        "processBlank", "solventBlank", "dilutionQC"
+    ))
     expect_identical(
         learned$positive$nFeaturesUsed,
-        sum(rowSums(is.na(raw[pos, ])) == 0L)
+        sum(rowSums(is.na(raw[pos, nonBlank, drop = FALSE])) == 0L)
     )
 })
 
@@ -961,7 +965,8 @@ test_that("EigenMS names unlabeled samples and cleans the search path", {
     )
     prov <- provenance(res)
     last <- nrow(prov)
-    expect_identical(prov$learned[[last]]$unlabeledSamples, noLabel)
+    expect_identical(prov$learned[[last]]$positive$unlabeledSamples, noLabel)
+    expect_identical(prov$learned[[last]]$negative$unlabeledSamples, noLabel)
     expect_match(prov$warnings[[last]], "no group label", all = FALSE)
     ## Unlabeled samples are left uncorrected.
     expect_identical(

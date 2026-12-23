@@ -156,6 +156,78 @@ NULL
     }
 }
 
+.checkFiniteCenter <- function(
+    center, rowIds, fitOn = NULL, aboveLimit = NULL
+) {
+    badCenter <- !is.finite(center)
+    if (!any(badCenter)) {
+        return(invisible(NULL))
+    }
+    badIds <- if (!is.null(rowIds)) {
+        rowIds[badCenter]
+    } else {
+        as.character(which(badCenter))
+    }
+    subAbove <- if (!is.null(aboveLimit)) {
+        cols <- if (is.null(fitOn)) seq_len(ncol(aboveLimit)) else fitOn
+        aboveLimit[badCenter, cols, drop = FALSE]
+    } else {
+        NULL
+    }
+    if (!is.null(subAbove) && any(subAbove)) {
+        info <- .summarizeAboveLimit(subAbove)
+        advice <- if (length(badIds) < length(center)) {
+            sprintf(
+                paste(
+                    "Exclude them first with",
+                    "`filterFeatures(x, useQCFlags = FALSE, exclude = %s)`."
+                ),
+                .excludeAdviceArg(badIds)
+            )
+        } else {
+            "Excluding those feature(s) would leave no active features."
+        }
+        .mastroAbort(
+            c(
+                .cliLiteral(sprintf(
+                    paste(
+                        "Centering encountered %d feature(s) with no finite",
+                        "values in the fitting samples: %s."
+                    ),
+                    sum(badCenter), .formatExamples(badIds)
+                )),
+                "x" = .cliLiteral(sprintf(
+                    paste(
+                        "%s (%s) in the fitting samples are never filled by",
+                        "MastroLab and are counted as detected by",
+                        "`qcMetrics()` by default, so plain",
+                        "`filterFeatures(x)` keeps them."
+                    ),
+                    .aboveLimitCountText(info), .formatExamples(info$features)
+                )),
+                "i" = .cliLiteral(advice)
+            ),
+            class = "mastro_error_assumption"
+        )
+    }
+    .mastroAbort(
+        c(
+            .cliLiteral(sprintf(
+                paste(
+                    "Centering encountered %d feature(s) with no",
+                    "finite values in the fitting samples: %s."
+                ),
+                sum(badCenter), .formatExamples(badIds)
+            )),
+            "i" = paste(
+                "Filter or impute empty features before",
+                "`scaleFeatures()`."
+            )
+        ),
+        class = "mastro_error_assumption"
+    )
+}
+
 ## Pareto-exponent scaling family (van den Berg et al. 2006,
 ## doi:10.1186/1471-2164-7-142; Varmuza & Filzmoser 2024,
 ## doi:10.1002/cem.3588): (x - mean) / SD^exponent, learned on `fitOn`.
@@ -173,6 +245,7 @@ NULL
     learning <- values[, fitOn, drop = FALSE]
     center <- rowMeans(learning, na.rm = TRUE)
     if (exponent == 0) {
+        .checkFiniteCenter(center, rownames(values), fitOn, aboveLimit)
         spread <- rep(1, nrow(values))
         names(spread) <- rownames(values)
     } else {
@@ -189,8 +262,12 @@ NULL
     )
 }
 
-.scaleCenter <- function(values, fitOn = seq_len(ncol(values))) {
-    .scaleParetoFamily(values, fitOn = fitOn, exponent = 0)
+.scaleCenter <- function(
+    values, fitOn = seq_len(ncol(values)), aboveLimit = NULL
+) {
+    .scaleParetoFamily(
+        values, fitOn = fitOn, exponent = 0, aboveLimit = aboveLimit
+    )
 }
 
 .scalePareto <- function(
@@ -417,7 +494,7 @@ scaleFeatures <- function(
     step = "scaling", id = "none",
     label = "No feature scaling",
     worker = .scaleNone,
-    scale = "any", sets = "scaled", fitOn = "study",
+    scale = "any", sets = character(), fitOn = "study",
     isMode = "none", complexity = 0L,
     assumptions = "Native or log-transformed feature variances are kept as-is.",
     citation = "doi:10.1007/s11306-016-1030-9",

@@ -39,18 +39,18 @@ NULL
         "it has no column {.val sampleId} and no row names."
     } else {
         "it has no column {.val sampleId}, and
-         {sum(.couldBeRowNumber(rows))} of its row names could be row numbers
-         ({(.formatExamples(rows[.couldBeRowNumber(rows)]))})."
+        {sum(.couldBeRowNumber(rows))} of its row names could be row numbers
+        ({(.formatExamples(rows[.couldBeRowNumber(rows)]))})."
     }
     .mastroAbort(c(
         paste("{.arg sampleData} has no key:", found),
         "x" = "Row names that could be row numbers are never taken for sample
-               IDs.",
+            IDs.",
         "i" = "Add a column {.val sampleId} that holds the sample ID of each
-               row as you know it. Copying the row names into that column
-               (for example with {.code tibble::rownames_to_column()})
-               writes the row numbers, not the sample IDs, if the row names
-               are row numbers; so does copying the row numbers."
+            row as you know it. Copying the row names into that column
+            (for example with {.code tibble::rownames_to_column()})
+            writes the row numbers, not the sample IDs, if the row names
+            are row numbers; so does copying the row numbers."
     ))
 }
 
@@ -78,12 +78,12 @@ NULL
     if (length(differ) > 0L) {
         .mastroAbort(c(
             "{.arg sampleData} has a column {.val sampleId} and row names
-             that place samples in different rows:
-             {(.conflictText(rows, key, differ))}.",
+            that place samples in different rows:
+            {(.conflictText(rows, key, differ))}.",
             "x" = "Either could be the key of the table; MastroLab does not
-                   choose between them.",
+                choose between them.",
             "i" = "Remove one of them, e.g. {.code rownames(sampleData) <-
-                   NULL}, or make them agree."
+                NULL}, or make them agree."
         ))
     }
 }
@@ -110,7 +110,7 @@ NULL
     if (length(dups) > 0L) {
         .mastroAbort(c(
             "Sample ID(s) occur more than once in the key of
-             {.arg sampleData}: {(.formatExamples(dups))}.",
+            {.arg sampleData}: {(.formatExamples(dups))}.",
             "x" = "A sample has one row of sample information.",
             "i" = "Keep one row per sample."
         ))
@@ -135,20 +135,20 @@ NULL
     isList <- is.list(sampleData) && !is.object(sampleData)
     .mastroAbort(c(
         "{.arg sampleData} is an object of class {.cls {class(sampleData)}},
-         which is not read as a sample table.",
+        which is not read as a sample table.",
         "x" = "A sample table is read from a data frame (a tibble or a
-               data.table too), a {.cls DataFrame} or a plain matrix. A table
-               of counts from {.fn table} or {.fn xtabs}, a matrix of the
-               Matrix package and a matrix made into another kind of object
-               (for example by {.fn noquote}, {.fn I} or {.fn ts}) are not
-               read.",
+            data.table too), a {.cls DataFrame} or a plain matrix. A table
+            of counts from {.fn table} or {.fn xtabs}, a matrix of the
+            Matrix package and a matrix made into another kind of object
+            (for example by {.fn noquote}, {.fn I} or {.fn ts}) are not
+            read.",
         if (isList) {
             c("x" = "R matches the entries of a list by their position, not
-                     by their names, so a sample could get the information of
-                     another sample without a message.")
+                    by their names, so a sample could get the information of
+                    another sample without a message.")
         },
         "i" = "Pass a data frame with a column {.val sampleId} that holds the
-               sample ID of each row."
+            sample ID of each row."
     ))
 }
 
@@ -167,11 +167,11 @@ NULL
     if (nrow(df) != nrow(sampleData)) {
         .mastroAbort(c(
             "{.arg sampleData}, an object of class {.cls {class(sampleData)}},
-             cannot be read as a table with one row per sample row.",
+            cannot be read as a table with one row per sample row.",
             "x" = "Made a data frame, it has {nrow(df)} row(s) instead of its
-                   {nrow(sampleData)}.",
+                {nrow(sampleData)}.",
             "i" = "Pass a data frame with a column {.val sampleId} that holds
-                   the sample ID of each row."
+                the sample ID of each row."
         ))
     }
     if (.row_names_info(df) <= 0L) {
@@ -189,17 +189,17 @@ NULL
     if (length(differ) > 0L) {
         .mastroAbort(c(
             "{.arg sampleData}, an object of class {.cls {class(sampleData)}},
-             cannot be read: making it a data frame returned its rows in
-             another order or under other row names.",
+            cannot be read: making it a data frame returned its rows in
+            another order or under other row names.",
             "x" = "Row {differ[1L]} came back with row name
-                   {(.showText(dfRows[differ[1L]]))} instead of
-                   {(.showText(srcRows[differ[1L]]))}.",
+                {(.showText(dfRows[differ[1L]]))} instead of
+                {(.showText(srcRows[differ[1L]]))}.",
             "i" = "Build a plain {.cls data.frame} from its columns with a
-                   column {.val sampleId} holding each row's sample ID:
-                   {.code data.frame(sampleId = sampleData$sampleId, ...)} if
-                   it has that column, or
-                   {.code data.frame(sampleId = rownames(sampleData), ...)} if
-                   it is keyed by its row names."
+                column {.val sampleId} holding each row's sample ID:
+                {.code data.frame(sampleId = sampleData$sampleId, ...)} if
+                it has that column, or
+                {.code data.frame(sampleId = rownames(sampleData), ...)} if
+                it is keyed by its row names."
         ))
     }
     invisible(NULL)
@@ -280,9 +280,9 @@ NULL
     }
     .mastroAbort(c(
         "{length(dups)} {what} name(s) occur more than once in
-         {.path {file}}: {(.formatExamples(dups))}.",
+        {.path {file}}: {(.formatExamples(dups))}.",
         "x" = "MastroLab never renames duplicates: they would become two
-               separate, wrongly labeled entries.",
+            separate, wrongly labeled entries.",
         "i" = "Make the {what} names unique in the file and read it again."
     ))
 }
@@ -302,6 +302,7 @@ NULL
     num <- if (identical(decimal, ",")) {
         .parseNumberText(txt, ",")
     } else {
+        ## A cell that is not a number becomes NA and is collected in `bad`.
         suppressWarnings(as.numeric(txt))
     }
     isBad <- !isMissing & is.na(num)
@@ -316,8 +317,8 @@ NULL
     .mastroWarn(
         c(
             "{length(bad)} cell(s) of the {what} in {.path {file}} are not
-             numbers and became missing values:
-             {(.formatExamples(unique(bad)))}.",
+            numbers and became missing values:
+            {(.formatExamples(unique(bad)))}.",
             "i" = "Correct them in the file if they were meant to be values."
         ),
         class = "mastro_warning_input"
@@ -339,15 +340,15 @@ NULL
     }
     .mastroAbort(c(
         "The table holds {nZero} zero and {nNeg} negative value(s), and
-         {.arg missingAs} was not given.",
+        {.arg missingAs} was not given.",
         "x" = "A 0 can be a non-detect or a measured value; the choice changes
-               detection rates, the D-ratio and every filter.",
+            detection rates, the D-ratio and every filter.",
         "i" = "Zeros are non-detects:
-               {.code {readerName}(file, missingAs = \"zero\")}.",
+            {.code {readerName}(file, missingAs = \"zero\")}.",
         "i" = "Zeros and negatives are measured values:
-               {.code {readerName}(file, missingAs = \"NA\")}.",
+            {.code {readerName}(file, missingAs = \"NA\")}.",
         "i" = "Use {.code missingAs = \"nonPositive\"} to turn zeros and
-               negative values into missing values."
+            negative values into missing values."
     ))
 }
 
@@ -380,8 +381,8 @@ NULL
         c(
             paste0("Assumed that ", paste(assumed, collapse = " and "), "."),
             "i" = "If the file was processed before export, declare it, e.g.
-                   {.code {readerName}(file, scale = \"log\",
-                   steps = c(\"normalized\", \"transformed\"))}."
+                {.code {readerName}(file, scale = \"log\",
+                steps = c(\"normalized\", \"transformed\"))}."
         ),
         verbose = verbose
     )
@@ -393,6 +394,7 @@ NULL
     num <- if (identical(decimal, ",")) {
         .parseNumberText(s, ",")
     } else {
+        ## NA marks a text that is not a number.
         suppressWarnings(as.numeric(s))
     }
     out <- is.finite(num)
@@ -419,7 +421,7 @@ NULL
             file, samplesIn, reason
         )),
         "x" = "Reading it with the wrong orientation swaps samples and
-               features or puts group labels inside value cells.",
+            features or puts group labels inside value cells.",
         "i" = .cliLiteral(sprintf(
             "Try `readMetaboanalyst(file, samplesIn = \"%s\")`.", other
         ))
@@ -512,8 +514,8 @@ NULL
     if (!all(grepl("^[+-]?[1-9][0-9]*$", labels))) {
         return(FALSE)
     }
-    vals <- suppressWarnings(as.integer(labels))
-    if (anyNA(vals)) {
+    vals <- as.numeric(labels)
+    if (any(abs(vals) > .Machine$integer.max)) {
         return(FALSE)
     }
     neg <- vals[vals < 0L]
@@ -577,17 +579,17 @@ NULL
         .mastroAbort(c(
             .cliLiteral(headMsg),
             "x" = "Signed integer labels (-k / +k) look like MetaboAnalyst
-                   paired-comparison coding, which `readMetaboanalyst()` does
-                   not split into condition and pair columns.",
+                paired-comparison coding, which `readMetaboanalyst()` does
+                not split into condition and pair columns.",
             "i" = "Split the labels into separate `group` and subject/pair
-                   (`block`) columns and import with `readTable()` or
-                   `MastroExperiment()`."
+                (`block`) columns and import with `readTable()` or
+                `MastroExperiment()`."
         ))
     }
     .mastroAbort(c(
         .cliLiteral(headMsg),
         "x" = "A one-factor MetaboAnalyst table expects replicate samples per
-               group, not one sample per label.",
+            group, not one sample per label.",
         "i" = .cliLiteral(sprintf(
             paste(
                 "Check whether the file uses `samplesIn = \"%s\"`, whether",
@@ -649,10 +651,10 @@ NULL
     if (!named || !all(roleMap %in% .validSampleTypes)) {
         .mastroAbort(c(
             "{.arg roleLabels} must be a named character vector: names are
-             labels in the file, values are sample types.",
+            labels in the file, values are sample types.",
             "i" = "Sample types: {.val {(.validSampleTypes)}}.",
             "i" = "Example: {.code roleLabels = c(QC = \"pooledQC\",
-                   Blank = \"processBlank\")}."
+                Blank = \"processBlank\")}."
         ))
     }
     absent <- setdiff(names(roleMap), groups)
@@ -684,9 +686,9 @@ NULL
         .mastroInform(
             c(
                 "Label(s) {.val {undeclared}} were read as study groups:
-                 roles are set only from labels you declare.",
+                roles are set only from labels you declare.",
                 "i" = "To declare one as a role, pass e.g. {.code roleLabels =
-                       c({undeclared[1L]} = \"{undeclared[1L]}\")}."
+                    c({undeclared[1L]} = \"{undeclared[1L]}\")}."
             ),
             verbose = verbose
         )

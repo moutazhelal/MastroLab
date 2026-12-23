@@ -652,6 +652,8 @@ NULL
     if (length(lines) == 0L) {
         return(invisible(NULL))
     }
+    logBefore <- .warningLog$messages
+    on.exit(.warningLog$messages <- logBefore, add = TRUE)
     bullets <- stats::setNames(.cliLiteral(lines), rep("!", length(lines)))
     .mastroWarn(
         c(
@@ -780,6 +782,7 @@ NULL
     sCtx <- .buildSampleContext(
         x, actSamp, batchCol, groupCol, qcSamples = qcSamples
     )
+    sCtx$stepWarnOnce <- new.env(parent = emptyenv())
     if (isTRUE(isolateFitMask)) {
         sCtx$isolateFitMask <- TRUE
     }

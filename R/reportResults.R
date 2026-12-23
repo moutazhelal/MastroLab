@@ -180,9 +180,24 @@ NULL
             robustness = robs,
             notes = .buildReportNotes(x, mVals, robs),
             embeddings = embNms,
-            methods = mt
+            methods = mt,
+            methodsMarkdown = .linkifyReportDois(mt$text)
         ),
         class = "mastroResultsReport"
+    )
+}
+
+## Turns bare `doi:10.xxxx/...` tokens in report prose into standard HTTPS
+## Markdown links so rendered standalone HTML reports never emit non-HTTP
+## `doi:` hrefs. Already-linked `[doi:...]` tokens are left untouched.
+.linkifyReportDois <- function(txt) {
+    if (!is.character(txt) || length(txt) == 0L) {
+        return(txt)
+    }
+    gsub(
+        "(?<!\\[)doi:(10\\.[0-9]{4,9}/[^\\s<>\"'\\)\\]]*[^\\s<>\"'\\)\\].,;:])",
+        "[doi:\\1](https://doi.org/\\1)",
+        txt, perl = TRUE
     )
 }
 
@@ -227,7 +242,8 @@ NULL
     on.exit(unlink(workDir, recursive = TRUE), add = TRUE)
     localRmd <- file.path(workDir, "results-report.Rmd")
     file.copy(tplPath, localRmd, overwrite = TRUE)
-    rmarkdown::render(
+    ## render() adds ".html" to a name without an extension.
+    outPath <- rmarkdown::render(
         input = localRmd,
         output_file = basename(outAbs),
         output_dir = dirname(outAbs),
@@ -239,7 +255,7 @@ NULL
         envir = new.env(parent = globalenv()),
         quiet = isTRUE(quiet)
     )
-    normalizePath(outAbs, mustWork = TRUE)
+    normalizePath(outPath, mustWork = TRUE)
 }
 
 #' Assemble or render a statistical, multivariate, and robustness report
@@ -294,7 +310,8 @@ NULL
 #' ex <- normalizeSamples(exampleData(), method = "pqn", verbose = FALSE)
 #' ex <- transformValues(ex, method = "log", verbose = FALSE)
 #' ex <- testContrast(
-#'     ex, group = "group", contrast = c("treated", "control"), verbose = FALSE
+#'     ex, group = "group", contrast = c("treated", "control"),
+#'     covariates = "batch", verbose = FALSE
 #' )
 #' repObj <- reportResults(ex, verbose = FALSE)
 #' names(repObj$featureResults)

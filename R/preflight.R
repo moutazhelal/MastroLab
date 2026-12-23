@@ -42,6 +42,13 @@ NULL
     }
 }
 
+## Distinct non-empty batch labels among active samples.
+.distinctActiveBatches <- function(x, batchCol = "batch") {
+    vals <- .activeBatches(x, batchCol)
+    vals <- vals[!is.na(vals) & nzchar(trimws(vals))]
+    unique(vals)
+}
+
 .reqPooledQCPerBatch <- function(x, spec, qcSamples, batchCol = "batch") {
     actSamp <- .activeSamples(x)
     qcMask <- .selectSampleMask(x, "qc", qcSamples = qcSamples)
@@ -82,16 +89,79 @@ NULL
     NULL
 }
 
-.reqInjectionOrder <- function(x, spec, qcSamples) {
-    if (!"injectionOrder" %in% colnames(SummarizedExperiment::colData(x))) {
+.digitsBeforePoint <- function(vals) nchar(sprintf("%.0f", floor(vals)))
+
+## The dates with which all numbers of a run order start, or NULL: year (four
+## digits or two, as `form` says), month and day, with anything after them.
+.leadingDates <- function(vals, form) {
+    size <- if (identical(form, "%Y%m%d")) 8L else 6L
+    day <- substr(sprintf("%.0f", floor(vals)), 1L, size)
+    date <- as.Date(day, form)
+    isDate <- .digitsBeforePoint(vals) >= size & !is.na(date) &
+        date >= as.Date("1990-01-01") & date <= as.Date("2090-12-31")
+    if (all(isDate)) day
+}
+
+## Whether the run order of one batch starts with dates and does not say how
+## far apart two injections are. The numbers jump where the date changes. Two
+## comparisons let running numbers pass that only look like dates (20250128,
+## 20250129, ...): most steps lie within a date, and they are much smaller.
+## Numbers of different lengths, from a counter without leading zeros, do not
+## even keep the order of the run.
+.numbersHoldDates <- function(vals) {
+    vals <- sort(vals)
+    step <- diff(vals)
+    any(vapply(c("%Y%m%d", "%y%m%d"), function(form) {
+        day <- .leadingDates(vals, form)
+        if (is.null(day)) {
+            return(FALSE)
+        }
+        changes <- day[-1L] != day[-length(day)]
+        jumps <- any(changes) && mean(changes) < 0.5 &&
+            stats::median(step[changes]) > 10 * stats::median(step[!changes])
+        jumps || length(unique(.digitsBeforePoint(vals))) > 1L
+    }, logical(1)))
+}
+
+## The run order of the first batch in which it holds dates, or NULL.
+.datedRunOrder <- function(x, batchCol = "batch") {
+    vals <- SummarizedExperiment::colData(x)$injectionOrder
+    vals <- vals[.activeSamples(x)]
+    if (!is.numeric(vals) || length(vals) == 0L || any(!is.finite(vals))) {
+        return(NULL)
+    }
+    batches <- .activeBatches(x, batchCol)
+    dated <- Filter(
+        .numbersHoldDates, split(vals, factor(batches, unique(batches)))
+    )
+    if (length(dated) > 0L) dated[[1L]]
+}
+
+.orderHoldsDates <- function(x, batchCol = "batch") {
+    !is.null(.datedRunOrder(x, batchCol))
+}
+
+.reqInjectionOrder <- function(x, spec, qcSamples, batchCol = "batch") {
+    vals <- SummarizedExperiment::colData(x)$injectionOrder
+    if (is.null(vals)) {
         return("needs `injectionOrder` in colData(x).")
+    }
+    dated <- .datedRunOrder(x, batchCol)
+    if (!is.null(dated)) {
+        return(sprintf(
+            paste(
+                "needs positions in the run (1, 2, 3, ...), but",
+                "`injectionOrder` holds dates (for example %.0f)."
+            ),
+            dated[1L]
+        ))
     }
     NULL
 }
 
 .reqBatch <- function(x, spec, qcSamples, batchCol = "batch") {
     colName <- if (is.null(batchCol)) "batch" else batchCol
-    if (length(unique(.activeBatches(x, batchCol))) < 2L) {
+    if (length(.distinctActiveBatches(x, batchCol)) < 2L) {
         return(sprintf(
             "needs `%s` in colData(x) with at least 2 batches.", colName
         ))
@@ -260,7 +330,7 @@ NULL
         ),
         dilutionSeries = .reqDilutionSeries(x, spec, qcSamples),
         blanks = .reqBlanks(x, spec, qcSamples),
-        injectionOrder = .reqInjectionOrder(x, spec, qcSamples),
+        injectionOrder = .reqInjectionOrder(x, spec, qcSamples, batchCol),
         batch = .reqBatch(x, spec, qcSamples, batchCol),
         internalStandards = .reqInternalStandards(x, spec, qcSamples),
         lipidClass = .reqLipidClass(x, spec, qcSamples),
@@ -376,9 +446,25 @@ NULL
     NULL
 }
 
+## The part of a too-few-features reason that says how many features are
+## excluded and where their reasons are recorded; empty when none is. A step
+## that stops for too few features is most often reached after a filter, and
+## the count alone does not say so.
+.excludedFeaturesNote <- function(actFeat) {
+    nExcluded <- sum(!actFeat)
+    if (nExcluded == 0L) {
+        return("")
+    }
+    sprintf(
+        "; %d of %d features are excluded, see `rowData(x)$excludedReason`",
+        nExcluded, length(actFeat)
+    )
+}
+
 .checkMinFeatureCount <- function(x, spec) {
     actFeat <- .activeFeatures(x)
     nFeat <- sum(actFeat)
+    note <- .excludedFeaturesNote(actFeat)
     rd <- SummarizedExperiment::rowData(x)
     splitModes <- isTRUE(spec$perIonMode) &&
         "ionMode" %in% colnames(rd) &&
@@ -386,8 +472,8 @@ NULL
     if (!splitModes) {
         if (nFeat < spec$minFeatures) {
             return(sprintf(
-                "needs at least %d active features (dataset has %d).",
-                spec$minFeatures, nFeat
+                "needs at least %d active features (dataset has %d%s).",
+                spec$minFeatures, nFeat, note
             ))
         }
         return(NULL)
@@ -400,8 +486,8 @@ NULL
     }
     if (length(counts) == 1L) {
         return(sprintf(
-            "needs at least %d active features (dataset has %d).",
-            spec$minFeatures, as.integer(low[[1L]])
+            "needs at least %d active features (dataset has %d%s).",
+            spec$minFeatures, as.integer(low[[1L]]), note
         ))
     }
     shown <- paste(
@@ -409,8 +495,8 @@ NULL
         collapse = ", "
     )
     sprintf(
-        "needs at least %d active features per ion mode (found %s features).",
-        spec$minFeatures, shown
+        "needs at least %d active features per ion mode (found %s features%s).",
+        spec$minFeatures, shown, note
     )
 }
 
@@ -513,6 +599,97 @@ NULL
     )
 }
 
+## The advice for a run order that holds dates, with the call that makes
+## positions of the numbers: over the whole run, or within each batch if the
+## batches were measured side by side. No call can do so for samples that share
+## a number or have no batch, or for numbers of different lengths, which do not
+## follow the run.
+.positionsAdvice <- function(x, batchCol = "batch") {
+    ord <- SummarizedExperiment::colData(x)$injectionOrder[.activeSamples(x)]
+    batches <- .activeBatches(x, batchCol)
+    noOrder <- if (anyNA(batches)) {
+        sprintf("Some samples have no value in `x[[\"%s\"]]`.", batchCol)
+    } else if (any(tapply(ord, batches, anyDuplicated) > 0L)) {
+        "Several samples share such a number."
+    } else if (length(unique(.digitsBeforePoint(ord))) > 1L) {
+        "Such numbers follow the run only if all of them have the same length."
+    }
+    if (!is.null(noOrder)) {
+        return(paste(
+            noOrder, "Give the position of each sample in the run",
+            "(1, 2, 3, ...) in `x$injectionOrder`."
+        ))
+    }
+    sideBySide <- anyDuplicated(rle(batches[order(ord)])$values) > 0L
+    call <- if (sideBySide) {
+        sprintf("ave(x$injectionOrder, x[[\"%s\"]], FUN = rank)", batchCol)
+    } else {
+        "rank(x$injectionOrder)"
+    }
+    sprintf(
+        paste(
+            "Such numbers jump where the date changes. Give positions%s",
+            "instead: `x$injectionOrder <- %s`."
+        ),
+        if (sideBySide) " within each batch" else " in the run", call
+    )
+}
+
+## What a named call needs when the batches are not in the column `batch`.
+.batchArgument <- function(batchCol) {
+    if (identical(batchCol, "batch")) {
+        return("")
+    }
+    name <- if (is.null(batchCol)) "NULL" else dQuote(batchCol, FALSE)
+    paste(", batch =", name)
+}
+
+## A drift method was requested on a table without an injection order, or with
+## one that holds dates: the message names the way forward. NULL in every other
+## case, which drops the bullet.
+.injectionOrderHint <- function(x, spec, from, batchCol = "batch") {
+    if (!identical(spec$step, "drift") ||
+            !"injectionOrder" %in% spec$requires) {
+        return(NULL)
+    }
+    if ("injectionOrder" %in% colnames(SummarizedExperiment::colData(x))) {
+        if (!.orderHoldsDates(x, batchCol)) {
+            return(NULL)
+        }
+        return(.cliLiteral(.positionsAdvice(x, batchCol)))
+    }
+    .cliLiteral(sprintf(
+        paste(
+            "Without an injection order no drift correction can run: add",
+            "`colData(x)$injectionOrder`, or leave this step out and continue",
+            "from layer \"%s\"."
+        ),
+        from
+    ))
+}
+
+## A batch method that needs two batches was requested on a study whose batch
+## column declares a single batch: the message names the way forward. NULL in
+## every other case (also when the batch column is absent, where the study
+## may have several batches), which drops the bullet.
+.singleBatchHint <- function(x, spec, from, batchCol = "batch") {
+    colName <- if (is.null(batchCol)) "batch" else batchCol
+    isSingle <- identical(spec$step, "batch") &&
+        "batch" %in% spec$requires &&
+        colName %in% colnames(SummarizedExperiment::colData(x)) &&
+        length(.distinctActiveBatches(x, batchCol)) == 1L
+    if (!isSingle) {
+        return(NULL)
+    }
+    .cliLiteral(sprintf(
+        paste(
+            "A single batch needs no batch correction: leave this step out",
+            "and continue from layer \"%s\"."
+        ),
+        from
+    ))
+}
+
 .preflight <- function(
     x, spec, from, qcSamples = NULL, groupCol = "group", batchCol = "batch"
 ) {
@@ -531,8 +708,11 @@ NULL
                     "on layer {.val {from}}."
                 ),
                 "x" = "{spec$label} {status$reason}",
-                "i" = paste(
-                    "Call {.code listMethods(\"{spec$step}\", x)} to see",
+                "i" = .singleBatchHint(x, spec, from, batchCol),
+                "i" = .injectionOrderHint(x, spec, from, batchCol),
+                "i" = paste0(
+                    "Call {.code listMethods(\"{spec$step}\", x",
+                    .cliLiteral(.batchArgument(batchCol)), ")} to see ",
                     "supported methods, or {.code methodInfo(\"{spec$id}\")}."
                 )
             ),

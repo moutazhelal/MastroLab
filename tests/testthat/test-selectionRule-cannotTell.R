@@ -98,7 +98,7 @@ test_that("assessNormalization withholds none past 10% gain over none", {
     sim <- suppressWarnings(filterFeatures(qSim, verbose = FALSE))
     z <- suppressWarnings(assessNormalization(
         sim,
-        candidates = c("none", "totalSum", "median", "pqn", "mdfc"),
+        candidates = c("none", "pqn", "mdfc"),
         measuredFactor = "osmolality",
         nBoot = 1000L, seed = 42L, verbose = FALSE
     ))

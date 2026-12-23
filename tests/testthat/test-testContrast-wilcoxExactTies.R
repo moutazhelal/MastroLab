@@ -142,3 +142,25 @@ test_that("testContrast() records pMode = exact with ties in methodsText", {
     expect_match(mt, "exact conditional Wilcoxon", fixed = TRUE)
     expect_match(mt, "including ties", fixed = TRUE)
 })
+
+test_that("a large difference keeps its p-value in both directions", {
+    withr::local_seed(1L)
+    high <- stats::rnorm(100L, 2)
+    low <- stats::rnorm(100L)
+    up <- MastroLab:::.wilcoxOneFeature(high, low, FALSE)
+    down <- MastroLab:::.wilcoxOneFeature(low, high, FALSE)
+    expect_gt(up[[5L]], 0)
+    expect_equal(up[[5L]] / down[[5L]], 1)
+    expect_equal(up[[4L]], -down[[4L]])
+    d <- stats::rnorm(120L, 3)
+    up <- MastroLab:::.wilcoxOneFeature(d, 0 * d, TRUE)
+    down <- MastroLab:::.wilcoxOneFeature(0 * d, d, TRUE)
+    expect_gt(up[[5L]], 0)
+    expect_equal(up[[5L]] / down[[5L]], 1)
+    ## Other p-values are those of `stats::wilcox.test()`.
+    mid <- stats::rnorm(60L, 0.5)
+    expect_identical(
+        MastroLab:::.wilcoxOneFeature(mid, low, FALSE)[[5L]],
+        stats::wilcox.test(mid, low, exact = FALSE)$p.value
+    )
+})

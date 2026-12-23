@@ -99,6 +99,25 @@ test_that("saveFigure warns on disallowed formats and reports metadata", {
     expect_match(paste(msgsPdf, collapse = " "), "font:")
 })
 
+test_that("saveFigure() reports the pixel size the file has", {
+    ex <- qcMetrics(exampleData(), verbose = FALSE)
+    ## 134.5 mm at 300 dpi are 1588.6 pixels; the device writes 1588.
+    sp <- figureSpec("default", width = 134.5, height = 86.8, dpi = 300)
+    file <- withr::local_tempfile(fileext = ".png")
+    said <- paste(capture.output(withCallingHandlers(
+        saveFigure(plotRSD(ex), file, spec = sp, verbose = TRUE),
+        message = function(m) {
+            cat(conditionMessage(m))
+            invokeRestart("muffleMessage")
+        }
+    )), collapse = " ")
+    ## A PNG file holds its width and height in bytes 17 to 24.
+    header <- readBin(file, "raw", 24L)
+    size <- readBin(header[17:24], "integer", 2L, size = 4L, endian = "big")
+    expect_identical(size, c(1588L, 1025L))
+    expect_match(said, sprintf("%d x %d px", size[1L], size[2L]), fixed = TRUE)
+})
+
 test_that("?figureSpec and ?saveFigure document RGB, 1200 dpi, and presets", {
     fsTxt <- helpPagePlainText("figureSpec")
     expect_match(fsTxt, "RGB", fixed = TRUE)

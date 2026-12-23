@@ -34,16 +34,18 @@ definition. Examples include \code{bandwidth}, \code{minDetection}, \code{factor
 \item{reference}{Optional reference specification for factor-based methods:
 \code{"all"} (default), \code{"pooledQC"}, \code{"study"}, a sample ID, or a level of
 \code{group} (which marks the layer as having used biological group labels).
-The default \code{"all"} uses all active non-blank samples so \code{processBlank}
-and \code{solventBlank} injections never pull the reference spectrum. Neither
-\code{"pqn"} nor \code{"mdfc"} requires pooled QCs or a control group.}
+The default \code{"all"} uses all active samples except blanks
+(\code{processBlank}, \code{solventBlank}) and dilution QCs, so that neither pulls
+the reference spectrum. Neither \code{"pqn"} nor \code{"mdfc"} requires pooled QCs
+or a control group.}
 
 \item{featureSubset}{Optional subset of features from which dilution factors
 are estimated:
 \itemize{
 \item \code{"all"} (default): all active features.
 \item \code{"qcStable"}: features with \code{qcRSD <= 30}.
-\item \code{"complete"}: features observed in >= 95\% of samples.
+\item \code{"complete"}: features observed in >= 95\% of the active samples except
+blanks and dilution QCs.
 \item A character vector of feature IDs.
 }}
 
@@ -90,12 +92,12 @@ synchronized. Methods by family:
 For biofluids and general untargeted metabolomics, probabilistic quotient
 normalization (\code{"pqn"}, Dieterle et al. 2006) is the default. It uses the
 median quotient across features, needs no pooled QCs or control group (the
-default \code{reference = "all"} takes the median across all active non-blank
-samples), and runs Low et al. (2024)'s label-free symmetry-factor diagnostic
-with a sampling-aware expected band (at least 0.80--1.25 and widening with
-finite feature count and quotient spread; blanks are left out of the
-reference and symmetry check, and any warning reports the observed symmetry
-factor alongside its expected spread). In small, noisy
+default \code{reference = "all"} takes the median across all active samples except
+blanks and dilution QCs), and runs Low et al. (2024)'s label-free
+symmetry-factor diagnostic with a sampling-aware expected band (at least
+0.80--1.25 and widening with finite feature count and quotient spread; blanks
+are left out of the reference and symmetry check, and any warning reports the
+observed symmetry factor alongside its expected spread). In small, noisy
 panels the widened band has limited power to detect moderate asymmetry, so
 silence of the warning is not evidence of symmetry. In particular, when
 roughly half (about 50\%--55\%) of a sample's features shift together, even
@@ -103,9 +105,30 @@ strongly (e.g., 4-fold), the two halves look symmetric around their
 midpoint and the sample is usually not flagged while its PQN factor is
 biased (see \code{plotSymmetry()}). Do not switch
 normalization methods on the symmetry warning alone: inspect with
-\code{assessNormalization()} and \code{plotSymmetry()}, compare against a measured
-physiological dilution column via \code{method = "measuredFactor"} when available,
-or evaluate sensitivity across \code{"pqn"} and \code{"mdfc"} in \code{assessRobustness()}.
+\code{assessNormalization()} and \code{plotSymmetry()}, and compare against a measured
+physiological dilution column via \code{method = "measuredFactor"} when available.
+Sensitivity across \code{"pqn"} and \code{"mdfc"} in \code{assessRobustness()} is read in
+one direction only: a disagreement between the two can reveal an unbalanced
+change, whereas their agreement does not confirm a balanced one, because
+both methods rest on the assumption that most features are unchanged.
+When the group column is present, the symmetry factors of the study samples
+are also compared between the study groups (Kruskal-Wallis test on the log
+symmetry factors; rank eta squared as the effect size) for \code{"pqn"},
+\code{"mdfc"}, \code{"median"}, \code{"quantile"}, \code{"totalSum"}, and \code{"mstus"}, and a
+warning names the groups when they differ strongly (\code{p < 0.01} and rank
+eta squared of at least 0.14). Very small group sizes (such as 4 vs 4)
+cannot reach \code{p < 0.01} under Kruskal-Wallis even under complete separation,
+so silence on small cohorts does not confirm balanced change; the stored
+\code{assessNormalization()} diagnostic records the minimum achievable p-value
+(\code{minAchievableP}, \code{underpowered}) and exact Wilcoxon p-value for two
+untied groups (\code{exactPValue}). A complementary dilution-invariant check also
+tests whether per-feature median differences between study groups split into
+two separate modes with at least 30\% of the features in the smaller one,
+catching large split shifts where the single-sample symmetry factor
+collapses toward 1.0. A pure
+difference in dilution between the groups triggers neither check. Both
+comparisons read the group labels only to warn: they change no factor and do
+not mark the layer as label-using.
 \code{"mdfc"} (Yu & Huan 2022; Low et al. 2024) estimates each sample's dilution
 factor from the kernel-density mode of log2 quotients and requires no pooled
 QCs or control group. Factors are computed separately per ion mode whenever
@@ -137,14 +160,15 @@ sample are set to \code{NA} (rather than left unnormalized) with a warning namin
 the affected samples, and \code{missingISSamples} / \code{affectedFeatures} are
 recorded in \code{provenance(x)}. In \code{"bmis"}, candidate standards and the
 unnormalized baseline are compared on the same set of pooled QCs. For
-\code{"pqn"}, \code{"median"}, and \code{"mstus"}, any sample with zero usable positive
-observations aborts with \code{mastro_error_assumption} (while \code{"totalSum"}
-aborts with \code{mastro_error_requirement} when no feature is observed across
-all samples). For \code{"pqn"}, \code{"mdfc"},
-and \code{"median"}, the number of finite quotients backing each sample's factor
-is recorded as \code{quotientSupport} in the step provenance (\code{learned} and
-\code{diagnostics}, per ion mode when multiple modes are present) and printed
-when \code{verbose = TRUE}.
+\code{"pqn"}, \code{"mdfc"}, \code{"median"}, and \code{"mstus"}, any sample other than a blank
+with zero usable positive observations aborts with \code{mastro_error_assumption}.
+A blank without usable values is set to \code{NA} with a warning that names it.
+\code{"totalSum"} aborts with \code{mastro_error_requirement} when no feature is
+observed in every active non-blank, non-dilution sample. For \code{"pqn"},
+\code{"mdfc"}, and \code{"median"}, the number of finite quotients backing each
+sample's factor is recorded as \code{quotientSupport} in the step provenance
+(\code{learned} and \code{diagnostics}, per ion mode when multiple modes are present)
+and printed when \code{verbose = TRUE}.
 }
 \section{What it needs}{
 
@@ -186,10 +210,11 @@ requires \code{lipidClass} in \code{rowData(x)}.
 grouping column. Supply \code{group} labels in \code{colData(x)}.
 }
 
-\code{"totalSum"} sums only the features observed in every sample; \code{"median"}
-and \code{"mstus"} use the features observed in at least \code{minDetection} of all
-samples. With \code{featureSubset}, every ion mode must keep the method's
-minimum number of features.
+\code{"totalSum"} sums only the features observed in every active non-blank,
+non-dilution sample; \code{"median"} and \code{"mstus"} use the features observed in
+at least \code{minDetection} of active non-blank, non-dilution samples. With
+\code{featureSubset}, every ion mode must keep the method's minimum number of
+features.
 }
 
 \examples{

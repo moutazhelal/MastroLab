@@ -82,9 +82,32 @@ candidate; ranking requires at least 4 common supported samples and at least
 50\% coverage of valid measured-factor samples (recorded in
 \code{diagnostics$measuredFactorCoverage} as \code{commonCoverageFrac},
 \code{nCommonSamples}, and \code{nBenchmarkSamples}). Always reports per-sample
-\code{symmetryFactor} and cross-method factor disagreement (\%).
+\code{symmetryFactor} and cross-method factor disagreement (\%). The diagnostic
+\code{qcRSD} column is computed in-sample on pooled QCs (not cross-fitted for
+QC-fitted normalizers) and never ranks candidates; use \code{assessPipelines()}
+for held-out QC cross-fitting across preprocessing stages.
 }
 \details{
+When the group column (\code{group}, by default \code{"group"}) is present, the
+symmetry factors of the study samples are also compared between the study
+groups, and the comparison is stored in \code{diagnostics$symmetryByGroup}:
+the median symmetry factor of each group (\code{groups}), the Kruskal-Wallis
+test on the log symmetry factors (\code{statistic}, \code{pValue}) and the rank eta
+squared (\code{etaSquared}, the share of the rank variance that lies between
+the groups). A change that runs mostly in one direction in one group
+places that group's symmetry factors on one side of the other group's,
+whereas a difference in dilution between the groups leaves them alike.
+\code{strong} is \code{TRUE} when \code{pValue < 0.01} and \code{etaSquared >= 0.14}, and the
+summary then says so; \code{normalizeSamples()} gives a warning under the same
+rule. Groups with fewer than 3 usable samples are left out, and when
+fewer than two groups remain, or there is no group column, \code{computed} is
+\code{FALSE} and \code{reason} says why. The element \code{bimodalShift} holds a second
+check, described in \code{normalizeSamples()}: its \code{detected} is \code{TRUE} when the
+median differences of the features between two groups split into two separate
+modes. This diagnostic reads the group labels
+(\code{usesLabels} is \code{TRUE}): it is shown and takes no part in the ranking or
+in \code{suggested()}.
+
 With a \code{measuredFactor}, a method is named only when the two halves of
 the resamples and all of them name the same one, and \code{"none"} is not named
 when the best eligible candidate improves the agreement score by more than

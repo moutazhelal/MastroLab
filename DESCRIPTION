@@ -1,6 +1,6 @@
 Package: MastroLab
 Title: Quality Control, Processing and Statistics for Metabolomics
-Version: 0.99.0
+Version: 0.99.1
 Authors@R: c(
     person("Moutaz", "Helal", , "moutaz.helal@uni-wuerzburg.de",
         role = c("aut", "cre"),
@@ -26,7 +26,7 @@ Description: Evidence-backed pipeline assessment, quality control and
     quality-control reports.
 License: MIT + file LICENSE
 URL: https://github.com/moutazhelal/MastroLab,
-    https://moutazhelal.github.io/MastroLab
+    https://moutazhelal.github.io/MastroLab/
 BugReports: https://github.com/moutazhelal/MastroLab/issues
 Depends:
     R (>= 4.6.0),
@@ -83,9 +83,9 @@ Suggests:
     vsn,
     zCompositions
 VignetteBuilder: knitr
-biocViews: Software, Metabolomics, MassSpectrometry, QualityControl,
-    Normalization, BatchEffect, Preprocessing, StatisticalMethod,
-    Visualization
+biocViews: Software, Metabolomics, MassSpectrometry, DataImport,
+    QualityControl, Normalization, BatchEffect, Preprocessing,
+    StatisticalMethod, Visualization
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 Config/testthat/edition: 3

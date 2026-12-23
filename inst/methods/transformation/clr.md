@@ -10,11 +10,11 @@ Use only for compositional data workflows. Avoid in standard biomarker discovery
 
 ## How it works
 
-Replaces non-positive entries (`0.65 * LOD` or `zCompositions::cmultRepl`), computes `log2(X)`, and subtracts each sample's mean log2 intensity (recording the layer as both normalized and transformed), applying the same per-sample shift to internal standards. With missing values, each sample's geometric mean is taken over its observed features only, which is biased when samples miss different features: a warning says so.
+Replaces zeros multiplicatively (rescaling positive entries to preserve sample closure via `0.65 * LOD`, or via `zCompositions::cmultRepl`), refuses strictly negative inputs, computes `log2(X)`, and subtracts each sample's mean log2 intensity (recording the layer as both normalized and transformed), applying the same per-sample shift to internal standards. With missing values, each sample's geometric mean is taken over its observed features only, which is biased when samples miss different features: a warning says so.
 
 ## Assumptions
 
-- **Core assumption:** Compositional data; geometric mean stable across samples.
+- **Core assumption:** Compositional data; geometric mean stable across samples; differences are relative to sample geometric mean, not raw logFC.
 - **Missing values:** accepted, but each sample is then centered on its observed features only, which is biased when samples miss different features (`mastro_warning_assumption`). Impute or filter first.
 - **Biological group labels:** label-free by default (`usesLabels = FALSE`).
 

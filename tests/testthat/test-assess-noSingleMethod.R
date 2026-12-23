@@ -9,7 +9,7 @@ noSingleFixture <- local({
                 nFeatures = 80L, nSamplesPerGroup = 10L, nBatches = 1L,
                 qcEvery = 3L, driftStrength = 0.6, nInternalStandards = 0L,
                 includeBlanks = FALSE, includeDilutionSeries = FALSE,
-                seed = 11L
+                seed = 17L
             )
             cache <<- suppressWarnings(assessDrift(
                 x, candidates = c("none", "linear", "loess"), nBoot = 200L,

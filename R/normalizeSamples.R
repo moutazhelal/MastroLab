@@ -232,10 +232,6 @@ NULL
     )
 }
 
-.computeSymmetryFactors <- function(log2Quotients, bandwidth = 0.30) {
-    .computeSymmetryStats(log2Quotients, bandwidth = bandwidth)$sf
-}
-
 ## Symmetry stats of differences of log values in the layer's base (`logBase`),
 ## converted to log2 because the bandwidth is in log2 units. NA when the base
 ## is not recorded (`NA`): normalized values of PQN, median, and quantile
@@ -253,10 +249,6 @@ NULL
         ))
     }
     .computeSymmetryStats(logDiffs * log2(logBase), bandwidth = bandwidth)
-}
-
-.logSymmetryFactors <- function(logDiffs, logBase) {
-    .logSymmetryStats(logDiffs, logBase)$sf
 }
 
 .symmetrySummaryFrame <- function(symStats) {
@@ -342,9 +334,457 @@ NULL
     )
 }
 
-## The symmetry stats the warning names (PQN, median, MDFC and quantile
-## normalization): blanks (`processBlank`, `solventBlank`) are left out, as
-## they are left out of the reference. The stored factors keep every sample.
+## Group-linked asymmetry. A change that runs mostly in one direction in one
+## study group skews the log2 quotients of that group's samples against the
+## reference, so their symmetry factors (Low et al. 2024,
+## doi:10.1021/acsmeasuresciau.4c00047) lie on one side of the other
+## group's. Tested on log(SF) of the study samples with the Kruskal-Wallis
+## rank test (the Wilcoxon rank-sum test for two groups); the effect size is
+## the rank eta squared, (H - k + 1) / (n - k), for k groups and n samples
+## (Tomczak & Tomczak 2014, Trends Sport Sci 1(21):19-25). A difference in
+## dilution between the groups moves all quotients of a sample together and
+## leaves its symmetry factor unchanged, so this does not respond to it.
+## The diagnostic reads the group labels: it is reported and never ranks or
+## selects a method. Groups with fewer than `minPerGroup` usable samples
+## are left out.
+.symmetryGroupEta2 <- 0.14
+.symmetryGroupAlpha <- 0.01
+
+## Minimum Kruskal-Wallis p-value achievable for group sizes `sizes` under
+## complete separation with no ties (identical across all contiguous block
+## permutations of the rank line).
+.symmetryMinAchievableP <- function(sizes) {
+    s <- sort(as.numeric(sizes), decreasing = TRUE)
+    k <- length(s)
+    n <- sum(s)
+    if (k < 2L || n <= k) {
+        return(1)
+    }
+    ord <- numeric(k)
+    lo <- 1L
+    hi <- k
+    for (i in seq_len(k)) {
+        if (i %% 2L == 1L) {
+            ord[lo] <- s[i]
+            lo <- lo + 1L
+        } else {
+            ord[hi] <- s[i]
+            hi <- hi - 1L
+        }
+    }
+    ends <- cumsum(ord)
+    starts <- c(0, ends[-k])
+    meanRanks <- starts + (ord + 1) / 2
+    hMax <- (12 / (n * (n + 1))) * sum(ord * meanRanks^2) - 3 * (n + 1)
+    stats::pchisq(max(0, hMax), df = k - 1L, lower.tail = FALSE)
+}
+
+.symmetryByGroup <- function(sf, groupVec, minPerGroup = 3L) {
+    notDone <- function(why) {
+        list(computed = FALSE, reason = why, usesLabels = TRUE)
+    }
+    if (is.null(groupVec)) {
+        return(notDone("no group column"))
+    }
+    g <- as.character(groupVec)
+    ok <- is.finite(sf) & sf > 0 & !is.na(g) & nzchar(g)
+    tab <- table(g[ok])
+    tab <- tab[tab >= minPerGroup]
+    if (length(tab) < 2L) {
+        return(notDone(sprintf(
+            "fewer than 2 groups with at least %d usable samples",
+            minPerGroup
+        )))
+    }
+    use <- ok & g %in% names(tab)
+    lsf <- log(unname(sf[use]))
+    if (length(unique(lsf)) < 2L) {
+        return(notDone("the symmetry factors are all equal"))
+    }
+    kw <- stats::kruskal.test(lsf, factor(g[use]))
+    n <- length(lsf)
+    k <- length(tab)
+    eta2 <- max(0, (unname(kw$statistic) - k + 1) / (n - k))
+    med <- tapply(unname(sf[use]), g[use], stats::median)
+    sizes <- as.integer(tab[names(med)])
+    minP <- .symmetryMinAchievableP(sizes)
+    exactP <- if (k == 2L && n <= 40L && length(unique(lsf)) == n) {
+        stats::wilcox.test(lsf ~ factor(g[use]), exact = TRUE)$p.value
+    } else {
+        NA_real_
+    }
+    list(
+        computed = TRUE, reason = "", usesLabels = TRUE, nSamples = n,
+        groups = data.frame(
+            group = names(med), n = sizes,
+            medianSymmetryFactor = as.numeric(med), stringsAsFactors = FALSE
+        ),
+        statistic = unname(kw$statistic), pValue = kw$p.value,
+        exactPValue = exactP, minAchievableP = minP,
+        underpowered = isTRUE(minP >= .symmetryGroupAlpha),
+        etaSquared = eta2,
+        strong = isTRUE(kw$p.value < .symmetryGroupAlpha) &&
+            eta2 >= .symmetryGroupEta2
+    )
+}
+
+## Dilution-invariant bimodal shift detector for one-sided regulation between
+## two groups (at least 30% of the features in the smaller mode), where
+## single-sample symmetry factors can return near 1.0 despite strong PQN/median
+## bias. Each sample column is centered by its median so pure dilution
+## differences cancel identically; the per-feature group-median differences are
+## then checked for two well-separated modes straddling the overall mean
+## difference.
+.bimodalPairDelta <- function(zc, idx1, idx2) {
+    m1 <- zc[, idx1, drop = FALSE]
+    m2 <- zc[, idx2, drop = FALSE]
+    n1 <- rowSums(is.finite(m1))
+    n2 <- rowSums(is.finite(m2))
+    keep <- (n1 >= min(3L, length(idx1))) & (n2 >= min(3L, length(idx2)))
+    if (sum(keep) < 20L) {
+        return(NULL)
+    }
+    m1 <- m1[keep, , drop = FALSE]
+    m2 <- m2[keep, , drop = FALSE]
+    delta <- MatrixGenerics::rowMedians(m1, na.rm = TRUE) -
+        MatrixGenerics::rowMedians(m2, na.rm = TRUE)
+    fin <- is.finite(delta)
+    if (sum(fin) < 20L) {
+        return(NULL)
+    }
+    mad1 <- MatrixGenerics::rowMads(m1[fin, , drop = FALSE], na.rm = TRUE)
+    mad2 <- MatrixGenerics::rowMads(m2[fin, , drop = FALSE], na.rm = TRUE)
+    seVec <- sqrt(mad1^2 / n1[keep][fin] + mad2^2 / n2[keep][fin])
+    noiseSE <- stats::median(seVec, na.rm = TRUE)
+    if (!is.finite(noiseSE) || noiseSE <= 0) {
+        minN <- min(length(idx1), length(idx2))
+        noiseSE <- stats::mad(delta[fin]) / sqrt(minN)
+    }
+    if (!is.finite(noiseSE) || noiseSE <= 0) {
+        return(NULL)
+    }
+    list(delta = delta[fin], noiseSE = noiseSE)
+}
+
+.scoreBimodalDensity <- function(delta, noiseSE, g1, g2, valleyMax) {
+    bw <- max(0.25, 1.5 * noiseSE)
+    dens <- stats::density(delta, bw = bw, n = 512L)
+    pk <- which(diff(sign(diff(dens$y))) == -2L) + 1L
+    if (length(pk) < 2L) {
+        return(list(
+            detected = FALSE, pair = c(g1, g2), peakGapLog2 = 0,
+            valleyRatio = 1, minorModeShare = 0, noiseSE = noiseSE,
+            nFeatures = length(delta)
+        ))
+    }
+    top2 <- sort(pk[order(dens$y[pk], decreasing = TRUE)[seq_len(2L)]])
+    p1 <- top2[1L]
+    p2 <- top2[2L]
+    vIdx <- p1 + which.min(dens$y[p1:p2]) - 1L
+    vRatio <- dens$y[vIdx] / min(dens$y[p1], dens$y[p2])
+    muD <- mean(delta)
+    minSide <- max(0.35, 1.8 * noiseSE)
+    straddles <- dens$x[p1] <= (muD - minSide) && dens$x[p2] >= (muD + minSide)
+    gap <- dens$x[p2] - dens$x[p1]
+    shareLeft <- mean(delta <= dens$x[vIdx])
+    minShare <- min(shareLeft, 1 - shareLeft)
+    passed <- c(
+        isTRUE(straddles), vRatio < valleyMax, gap >= 0.85,
+        (gap / noiseSE) >= 4.5, minShare >= 0.30
+    )
+    list(
+        detected = all(passed), pair = c(g1, g2), peakGapLog2 = gap,
+        valleyRatio = vRatio, minorModeShare = minShare,
+        peakPositions = c(dens$x[p1], dens$x[p2]),
+        valleyPosition = dens$x[vIdx], noiseSE = noiseSE,
+        nFeatures = length(delta)
+    )
+}
+
+.bimodalPairCheck <- function(zc, idx1, idx2, g1, g2, valleyMax) {
+    pairDat <- .bimodalPairDelta(zc, idx1, idx2)
+    if (is.null(pairDat)) {
+        return(NULL)
+    }
+    .scoreBimodalDensity(
+        pairDat$delta, pairDat$noiseSE, g1, g2, valleyMax
+    )
+}
+
+.isBetterBimodalCand <- function(cand, best) {
+    if (is.null(best)) {
+        return(TRUE)
+    }
+    if (isTRUE(cand$detected) && !isTRUE(best$detected)) {
+        return(TRUE)
+    }
+    identical(cand$detected, best$detected) &&
+        cand$peakGapLog2 > best$peakGapLog2
+}
+
+.bimodalBestPair <- function(zc, g, ok, gNames, valleyMax) {
+    best <- NULL
+    nG <- length(gNames)
+    for (a in seq_len(nG - 1L)) {
+        idx1 <- which(ok & g == gNames[a])
+        for (b in (a + 1L):nG) {
+            idx2 <- which(ok & g == gNames[b])
+            cand <- .bimodalPairCheck(
+                zc, idx1, idx2, gNames[a], gNames[b], valleyMax
+            )
+            if (!is.null(cand) && .isBetterBimodalCand(cand, best)) {
+                best <- cand
+            }
+        }
+    }
+    best
+}
+
+.detectBimodalGroupShift <- function(log2Mat, groupVec, minPerGroup = 3L) {
+    notDone <- function(why) {
+        list(
+            computed = FALSE, detected = FALSE, reason = why,
+            usesLabels = TRUE
+        )
+    }
+    badMat <- is.null(log2Mat) || !is.matrix(log2Mat) || nrow(log2Mat) < 20L
+    if (badMat) {
+        return(notDone("fewer than 20 features"))
+    }
+    if (is.null(groupVec) || length(groupVec) != ncol(log2Mat)) {
+        return(notDone("no group column"))
+    }
+    g <- as.character(groupVec)
+    ok <- !is.na(g) & nzchar(g)
+    tab <- table(g[ok])
+    tab <- tab[tab >= minPerGroup]
+    if (length(tab) < 2L) {
+        return(notDone(sprintf(
+            "fewer than 2 groups with at least %d usable samples",
+            minPerGroup
+        )))
+    }
+    colMed <- MatrixGenerics::colMedians(log2Mat, na.rm = TRUE)
+    zc <- sweep(log2Mat, 2L, colMed, "-")
+    gNames <- names(tab)
+    nPairs <- as.integer(length(gNames) * (length(gNames) - 1L) / 2L)
+    valleyMax <- if (nPairs > 1L) 0.55 else 0.65
+    best <- .bimodalBestPair(zc, g, ok, gNames, valleyMax)
+    if (is.null(best)) {
+        return(notDone("fewer than 20 comparable features"))
+    }
+    c(list(computed = TRUE, reason = "", usesLabels = TRUE), best)
+}
+
+## The groups with their median symmetry factor and size, as one phrase.
+.formatSymmetryGroups <- function(groups) {
+    paste(sprintf(
+        "%s %.2f (n = %d)", groups$group, groups$medianSymmetryFactor,
+        groups$n
+    ), collapse = ", ")
+}
+
+.symmetryByGroupHeadline <- function(res, groupCol, modeTxt = "") {
+    sprintf(
+        paste(
+            "The symmetry factor differs between the groups of `%s`%s:",
+            "median %s; rank eta squared = %.2f, Kruskal-Wallis p = %.2g."
+        ),
+        groupCol, modeTxt, .formatSymmetryGroups(res$groups),
+        res$etaSquared, res$pValue
+    )
+}
+
+## The symmetry summaries of the last step record, one per ion mode ("" when
+## the step ran on one mode).
+.lastSymmetrySummaries <- function(x) {
+    prov <- S4Vectors::metadata(x)$mastroRecord$provenance
+    diag <- prov[[length(prov)]]$diagnostics
+    byMode <- diag$diagnosticsByMode
+    if (!is.null(byMode) && length(byMode) > 0L) {
+        out <- lapply(byMode, `[[`, "symmetrySummary")
+        return(Filter(Negate(is.null), out))
+    }
+    if (is.null(diag$symmetrySummary)) {
+        return(list())
+    }
+    list(diag$symmetrySummary)
+}
+
+.bimodalShiftHeadline <- function(bim, groupCol, modeTxt = "") {
+    sprintf(
+        paste(
+            "Per-feature group differences in `%s` (%s vs %s)%s split into",
+            "two modes separated by %.2f log2 units (smaller mode",
+            "%.0f%% of %d features)."
+        ),
+        groupCol, bim$pair[1L], bim$pair[2L], modeTxt,
+        bim$peakGapLog2, 100 * bim$minorModeShare, bim$nFeatures
+    )
+}
+
+.studyLog2ModeSlices <- function(x, fromLayer, groupCol, qcSamples) {
+    if (is.null(fromLayer)) {
+        return(NULL)
+    }
+    if (!fromLayer %in% SummarizedExperiment::assayNames(x)) {
+        return(NULL)
+    }
+    tbl <- S4Vectors::metadata(x)$mastroRecord$layers
+    lRow <- tbl[tbl$name == fromLayer, , drop = FALSE]
+    if (nrow(lRow) != 1L) {
+        return(NULL)
+    }
+    actFeat <- .activeFeatures(x)
+    studyMask <- .activeSamples(x) &
+        .selectSampleMask(x, "study", qcSamples = qcSamples)
+    if (sum(actFeat) < 20L || sum(studyMask) < 6L) {
+        return(NULL)
+    }
+    mat <- as.matrix(SummarizedExperiment::assay(x, fromLayer))[
+        actFeat, studyMask, drop = FALSE
+    ]
+    log2Mat <- .toLog2Matrix(mat, .rowScaleSpec(lRow[1L, , drop = FALSE]))
+    grp <- as.character(SummarizedExperiment::colData(x)[[groupCol]][studyMask])
+    rd <- SummarizedExperiment::rowData(x)
+    hasMulti <- "ionMode" %in% colnames(rd) &&
+        length(unique(as.character(rd$ionMode[actFeat]))) > 1L
+    modeList <- if (hasMulti) {
+        im <- as.character(rd$ionMode[actFeat])
+        uModes <- unique(im)
+        stats::setNames(lapply(uModes, function(m) which(im == m)), uModes)
+    } else {
+        stats::setNames(list(seq_len(nrow(log2Mat))), "")
+    }
+    list(log2Mat = log2Mat, grp = grp, modeList = modeList)
+}
+
+.emitBimodalShiftWarning <- function(bim, groupCol, m, methodId) {
+    modeTxt <- if (nzchar(m)) sprintf(" (%s mode)", m) else ""
+    .mastroWarn(
+        c(
+            .cliLiteral(.bimodalShiftHeadline(bim, groupCol, modeTxt)),
+            "i" = paste(
+                "When a large part of the features shifts together in one",
+                "group, the single-sample symmetry factor can stay near",
+                "1.0 while balanced-change normalizations remain biased",
+                "and modal estimators can split between the two peaks."
+            ),
+            "i" = .cliLiteral(sprintf(
+                paste(
+                    "Compare against `method = \"measuredFactor\"` when",
+                    "a measured dilution is available, inspect the",
+                    "quotients with `assessNormalization()` and",
+                    "`plotSymmetry(x, byGroup = TRUE)`, or see",
+                    "`methodInfo(\"%s\")`."
+                ),
+                methodId
+            ))
+        ),
+        class = "mastro_warning_assumption"
+    )
+}
+
+.warnBimodalGroupShift <- function(
+    x, methodId, groupCol, qcSamples, fromLayer, strongModes
+) {
+    slices <- .studyLog2ModeSlices(x, fromLayer, groupCol, qcSamples)
+    if (is.null(slices)) {
+        return(invisible(NULL))
+    }
+    modeList <- slices$modeList
+    for (idx in seq_along(modeList)) {
+        m <- names(modeList)[idx]
+        if (m %in% strongModes) {
+            next
+        }
+        bim <- .detectBimodalGroupShift(
+            slices$log2Mat[modeList[[idx]], , drop = FALSE], slices$grp
+        )
+        if (isTRUE(bim$detected)) {
+            .emitBimodalShiftWarning(bim, groupCol, m, methodId)
+        }
+    }
+    invisible(NULL)
+}
+
+## After a normalization that computed symmetry factors: warn when they
+## differ between the study groups (`.symmetryByGroup()`), or when the
+## dilution-invariant per-feature differences split into two separate modes.
+## Silent when there is no group column or the comparison cannot be made.
+.warnSymmetryByGroup <- function(
+    x, methodId, groupCol, qcSamples = NULL, fromLayer = NULL
+) {
+    cd <- SummarizedExperiment::colData(x)
+    sums <- .lastSymmetrySummaries(x)
+    if (length(sums) == 0L || !groupCol %in% colnames(cd)) {
+        return(invisible(NULL))
+    }
+    study <- colnames(x)[.selectSampleMask(x, "study", qcSamples = qcSamples)]
+    grp <- stats::setNames(as.character(cd[[groupCol]]), colnames(x))
+    strongModes <- character()
+    detailBullet <- if (identical(methodId, "mdfc")) {
+        paste(
+            "MDFC estimates each sample's factor from the modal log2",
+            "quotient, which is less sensitive than the median to moderate",
+            "one-sided change, but strong group-linked asymmetry can still",
+            "flatten or split the quotient mode."
+        )
+    } else {
+        paste(
+            "A change that runs mostly in one direction in one group",
+            "shifts that group's quotients against the reference. A",
+            "factor taken from their median then moves the other",
+            "features of those samples the opposite way, and features",
+            "that do not differ between the groups can appear changed.",
+            "A factor taken from their mode is affected as well, less so",
+            "when few features change."
+        )
+    }
+    for (m in seq_along(sums)) {
+        fr <- sums[[m]][sums[[m]]$sample %in% study, , drop = FALSE]
+        res <- .symmetryByGroup(fr$symmetryFactor, grp[fr$sample])
+        if (!isTRUE(res$strong)) {
+            next
+        }
+        mode <- names(sums)[m]
+        modeKey <- if (length(mode) == 1L && !is.na(mode)) mode else ""
+        strongModes <- c(strongModes, modeKey)
+        modeTxt <- if (nzchar(modeKey)) {
+            sprintf(" (%s mode)", modeKey)
+        } else {
+            ""
+        }
+        .mastroWarn(
+            c(
+                .cliLiteral(.symmetryByGroupHeadline(res, groupCol, modeTxt)),
+                "i" = detailBullet,
+                "i" = .cliLiteral(sprintf(
+                    paste(
+                        "Do not switch normalization method on this warning",
+                        "alone; compare against `method = \"measuredFactor\"`",
+                        "when a measured dilution is available, inspect the",
+                        "quotients with `assessNormalization()` and",
+                        "`plotSymmetry()`, or see `methodInfo(\"%s\")`.",
+                        "Agreement between normalizations that share the",
+                        "assumption of balanced change does not confirm it."
+                    ),
+                    methodId
+                ))
+            ),
+            class = "mastro_warning_assumption"
+        )
+    }
+    .warnBimodalGroupShift(
+        x, methodId, groupCol, qcSamples, fromLayer, strongModes
+    )
+    invisible(NULL)
+}
+
+## The symmetry stats the warning names (PQN, MDFC, median, quantile, total
+## sum, and MSTUS normalization): blanks (`processBlank`, `solventBlank`) are
+## left out, as they are left out of the reference. The stored factors keep
+## every sample.
 .nonBlankSymmetry <- function(symStats, sampleRoles = NULL) {
     n <- length(symStats$sf)
     if (is.null(sampleRoles) || length(sampleRoles) != n) {
@@ -354,13 +794,75 @@ NULL
     lapply(symStats, function(v) v[keep])
 }
 
+## Logical mask of blank sample roles (`processBlank` / `solventBlank`).
+.isBlankRole <- function(sampleRoles, nCol) {
+    if (is.null(sampleRoles) || length(sampleRoles) != nCol) {
+        return(rep(FALSE, nCol))
+    }
+    as.character(sampleRoles) %in% c("processBlank", "solventBlank")
+}
+
+## Columns over which feature detection is measured by `median`, `totalSum`,
+## and `mstus`: `fitOn` during held-out isolation, otherwise all active
+## non-blank, non-dilution samples (falling back to all columns when none
+## remain or when `sampleRoles` is not supplied).
+.detectionFitColumns <- function(
+    fitOn, nCol, sampleRoles = NULL, isolateFitMask = FALSE
+) {
+    if (isTRUE(isolateFitMask)) {
+        return(fitOn)
+    }
+    if (is.null(sampleRoles) || length(sampleRoles) != nCol) {
+        return(seq_len(nCol))
+    }
+    roles <- as.character(sampleRoles)
+    keep <- which(!(roles %in% c(
+        "processBlank", "solventBlank", "dilutionQC"
+    )))
+    if (length(keep) == 0L) {
+        keep <- which(!(roles %in% c("processBlank", "solventBlank")))
+    }
+    if (length(keep) == 0L) seq_len(nCol) else keep
+}
+
+.warnUnmeasurableBlanks <- function(blankIds, methodLabel, ionMode = NULL) {
+    if (length(blankIds) == 0L) {
+        return(invisible(NULL))
+    }
+    modeTxt <- if (!is.null(ionMode) && nzchar(ionMode)) {
+        sprintf(" in %s mode", ionMode)
+    } else {
+        ""
+    }
+    .mastroWarn(
+        c(
+            .cliLiteral(sprintf(
+                paste(
+                    "%s could not estimate factors%s for %d sparse blank",
+                    "sample(s) (%s); those blank columns were set to NA."
+                ),
+                methodLabel, modeTxt, length(blankIds),
+                .formatExamples(blankIds)
+            )),
+            "i" = paste(
+                "Exclude blanks before normalizing with `filterSamples()`,",
+                "or ignore blank columns downstream."
+            )
+        ),
+        class = "mastro_warning_requirement"
+    )
+    invisible(NULL)
+}
+
 ## A sample factor that rests on fewer than 5 values (the minimum the
 ## symmetry factor and the modal fold change already require of a sample) is
 ## not trustworthy: the samples are named in a warning and returned.
 .warnSparseFactors <- function(
-    nValues, sampleIds, methodLabel, aboveLimit = NULL, ionMode = NULL
+    nValues, sampleIds, methodLabel, aboveLimit = NULL, ionMode = NULL,
+    sampleRoles = NULL
 ) {
-    sparse <- nValues < 5L
+    isBlank <- .isBlankRole(sampleRoles, length(nValues))
+    sparse <- nValues < 5L & !(nValues == 0L & isBlank)
     ids <- if (!is.null(sampleIds)) {
         sampleIds[sparse]
     } else {
@@ -460,9 +962,10 @@ NULL
 ## factors are computed on log2 differences whatever the layer's base
 ## (`logBase`), because their bandwidth is fixed in log2 units. The values do
 ## not depend on the base, so with an unknown base (`NA`) only the symmetry
-## factors are skipped (`.logSymmetryFactors()`).
+## factors are skipped (`.logSymmetryStats()`).
 .checkSampleNormFactors <- function(
-    factors, obsCounts, sampleIds, methodLabel, isLog = FALSE, ionMode = NULL
+    factors, obsCounts, sampleIds, methodLabel, isLog = FALSE, ionMode = NULL,
+    sampleRoles = NULL
 ) {
     zeroObs <- obsCounts == 0L
     badFac <- if (isLog) {
@@ -472,19 +975,33 @@ NULL
     }
     bad <- zeroObs | badFac
     if (!any(bad)) {
-        return(invisible(TRUE))
+        return(factors)
     }
+    isBlank <- .isBlankRole(sampleRoles, length(factors))
+    badBlanks <- bad & isBlank
+    badNonBlank <- bad & !isBlank
+    if (any(badBlanks) && !any(badNonBlank)) {
+        blankIds <- if (!is.null(sampleIds)) {
+            sampleIds[badBlanks]
+        } else {
+            as.character(which(badBlanks))
+        }
+        factors[badBlanks] <- NA_real_
+        .warnUnmeasurableBlanks(blankIds, methodLabel, ionMode = ionMode)
+        return(factors)
+    }
+    badReport <- if (any(badNonBlank)) badNonBlank else bad
     ids <- if (!is.null(sampleIds)) {
-        sampleIds[bad]
+        sampleIds[badReport]
     } else {
-        as.character(which(bad))
+        as.character(which(badReport))
     }
     modeTxt <- if (!is.null(ionMode) && nzchar(ionMode)) {
         sprintf(" in %s mode", ionMode)
     } else {
         ""
     }
-    msg <- if (any(zeroObs)) {
+    msg <- if (any(zeroObs & badReport)) {
         sprintf(
             paste(
                 "%s cannot estimate dilution factors%s for %d sample(s) with",
@@ -565,14 +1082,14 @@ NULL
     obsCounts <- colSums(is.finite(quotients))
     factors <- MatrixGenerics::colMedians(quotients, na.rm = TRUE)
     names(factors) <- colnames(values)
-    .checkSampleNormFactors(
+    factors <- .checkSampleNormFactors(
         factors, obsCounts, colnames(values), "PQN", isLog = FALSE,
-        ionMode = ionMode
+        ionMode = ionMode, sampleRoles = sampleRoles
     )
     sparse <- .warnSparseFactors(
         obsCounts, colnames(values), "PQN factor",
         if (!is.null(subAbove)) subAbove[validRef, , drop = FALSE] else NULL,
-        ionMode = ionMode
+        ionMode = ionMode, sampleRoles = sampleRoles
     )
     qSup <- .quotientSupportSummary(
         obsCounts, colnames(values), nrow(values), nrow(subVals), sum(validRef)
@@ -620,12 +1137,13 @@ NULL
     obsCounts <- colSums(is.finite(diffs))
     shifts <- MatrixGenerics::colMedians(diffs, na.rm = TRUE)
     names(shifts) <- colnames(values)
-    .checkSampleNormFactors(
+    shifts <- .checkSampleNormFactors(
         shifts, obsCounts, colnames(values), "PQN", isLog = TRUE,
-        ionMode = ionMode
+        ionMode = ionMode, sampleRoles = sampleRoles
     )
     sparse <- .warnSparseFactors(
-        obsCounts, colnames(values), "PQN factor", subAbove, ionMode = ionMode
+        obsCounts, colnames(values), "PQN factor", subAbove,
+        ionMode = ionMode, sampleRoles = sampleRoles
     )
     qSup <- .quotientSupportSummary(
         obsCounts, colnames(values), nrow(values), nrow(subVals), sum(validRef)
@@ -669,7 +1187,8 @@ NULL
     fitOn = seq_len(ncol(values)),
     bandwidth = 0.30,
     featureMask = NULL,
-    sampleRoles = NULL
+    sampleRoles = NULL,
+    ionMode = NULL
 ) {
     subVals <- .subsetRowsForFactor(values, featureMask)
     refSpec <- MatrixGenerics::rowMedians(
@@ -682,26 +1201,40 @@ NULL
     factors <- 2^log2Shifts
     bad <- !is.finite(factors) | factors <= 0
     if (any(bad)) {
-        badIds <- .sampleLabels(values, which(bad))
-        .mastroAbort(
-            c(
-                .cliLiteral(sprintf(
-                    paste(
-                        "MDFC could not estimate modal dilution factors for",
-                        "%d sample(s): %s."
-                    ),
-                    length(badIds), .formatExamples(badIds)
-                )),
-                "i" = .cliLiteral(sprintf(
-                    paste(
-                        "Exclude sparse sample(s) first with",
-                        "`filterSamples(x, useQCFlags = FALSE, exclude = %s)`."
-                    ),
-                    .excludeAdviceArg(badIds)
-                ))
-            ),
-            class = "mastro_error_assumption"
-        )
+        isBlank <- .isBlankRole(sampleRoles, length(factors))
+        badBlanks <- bad & isBlank
+        badNonBlank <- bad & !isBlank
+        if (any(badBlanks) && !any(badNonBlank)) {
+            factors[badBlanks] <- NA_real_
+            .warnUnmeasurableBlanks(
+                .sampleLabels(values, which(badBlanks)), "MDFC",
+                ionMode = ionMode
+            )
+        } else {
+            badIds <- .sampleLabels(
+                values, which(if (any(badNonBlank)) badNonBlank else bad)
+            )
+            .mastroAbort(
+                c(
+                    .cliLiteral(sprintf(
+                        paste(
+                            "MDFC could not estimate modal dilution factors",
+                            "for %d sample(s): %s."
+                        ),
+                        length(badIds), .formatExamples(badIds)
+                    )),
+                    "i" = .cliLiteral(sprintf(
+                        paste(
+                            "Exclude sparse sample(s) first with",
+                            "`filterSamples(x, useQCFlags = FALSE,",
+                            "exclude = %s)`."
+                        ),
+                        .excludeAdviceArg(badIds)
+                    ))
+                ),
+                class = "mastro_error_assumption"
+            )
+        }
     }
     qSup <- .quotientSupportSummary(
         obsCounts, colnames(values), nrow(values), nrow(subVals), sum(validRef)
@@ -733,7 +1266,8 @@ NULL
     bandwidth = 0.30,
     featureMask = NULL,
     logBase = 2,
-    sampleRoles = NULL
+    sampleRoles = NULL,
+    ionMode = NULL
 ) {
     subVals <- .subsetRowsForFactor(values, featureMask)
     refSpec <- MatrixGenerics::rowMedians(
@@ -746,26 +1280,40 @@ NULL
     shifts <- .modalLog2Shift(log2Diffs, bandwidth = bandwidth) / toLog2
     bad <- !is.finite(shifts)
     if (any(bad)) {
-        badIds <- .sampleLabels(values, which(bad))
-        .mastroAbort(
-            c(
-                .cliLiteral(sprintf(
-                    paste(
-                        "MDFC could not estimate modal dilution factors for",
-                        "%d sample(s): %s."
-                    ),
-                    length(badIds), .formatExamples(badIds)
-                )),
-                "i" = .cliLiteral(sprintf(
-                    paste(
-                        "Exclude sparse sample(s) first with",
-                        "`filterSamples(x, useQCFlags = FALSE, exclude = %s)`."
-                    ),
-                    .excludeAdviceArg(badIds)
-                ))
-            ),
-            class = "mastro_error_assumption"
-        )
+        isBlank <- .isBlankRole(sampleRoles, length(shifts))
+        badBlanks <- bad & isBlank
+        badNonBlank <- bad & !isBlank
+        if (any(badBlanks) && !any(badNonBlank)) {
+            shifts[badBlanks] <- NA_real_
+            .warnUnmeasurableBlanks(
+                .sampleLabels(values, which(badBlanks)), "MDFC",
+                ionMode = ionMode
+            )
+        } else {
+            badIds <- .sampleLabels(
+                values, which(if (any(badNonBlank)) badNonBlank else bad)
+            )
+            .mastroAbort(
+                c(
+                    .cliLiteral(sprintf(
+                        paste(
+                            "MDFC could not estimate modal dilution factors",
+                            "for %d sample(s): %s."
+                        ),
+                        length(badIds), .formatExamples(badIds)
+                    )),
+                    "i" = .cliLiteral(sprintf(
+                        paste(
+                            "Exclude sparse sample(s) first with",
+                            "`filterSamples(x, useQCFlags = FALSE,",
+                            "exclude = %s)`."
+                        ),
+                        .excludeAdviceArg(badIds)
+                    ))
+                ),
+                class = "mastro_error_assumption"
+            )
+        }
     }
     qSup <- .quotientSupportSummary(
         obsCounts, colnames(values), nrow(values), nrow(subVals), sum(validRef)
@@ -788,9 +1336,9 @@ NULL
     )
 }
 
-## Keeps the features observed in at least `minDetection` of all samples
-## given to the worker (or of `fitOn` only when `fitOn` is passed for
-## held-out isolation).
+## Keeps the features observed in at least `minDetection` of the detection
+## columns (`fitOn` during held-out isolation, otherwise active non-blank,
+## non-dilution samples).
 .filterByDetection <- function(mat, minDetection, methodLabel, fitOn = NULL) {
     detMat <- if (is.null(fitOn)) mat else mat[, fitOn, drop = FALSE]
     detRate <- rowMeans(!is.na(detMat))
@@ -803,8 +1351,8 @@ NULL
                     sum(keep), minDetection, methodLabel
                 )),
                 "x" = paste(
-                    "Detection is measured over every sample being",
-                    "normalized, blanks included."
+                    "Detection is measured over active non-blank,",
+                    "non-dilution samples (or the fitting subset)."
                 ),
                 "i" = "Lower `minDetection` explicitly or filter sparse rows."
             ),
@@ -816,8 +1364,9 @@ NULL
 
 ## Sample median normalization (Craig et al. 2006, doi:10.1021/ac0519312):
 ## factor_j = median of sample j / median of those medians over `fitOn`,
-## computed on features observed in at least `minDetection` (0.95) of all
-## samples, so left censoring cannot inflate sample medians.
+## computed on features observed in at least `minDetection` (0.95) of the
+## active non-blank, non-dilution samples, so left censoring cannot inflate
+## sample medians.
 .normMedian <- function(
     values,
     fitOn = seq_len(ncol(values)),
@@ -829,7 +1378,9 @@ NULL
     ionMode = NULL
 ) {
     symVals <- .subsetRowsForFactor(values, featureMask)
-    detFit <- if (isTRUE(isolateFitMask)) fitOn else NULL
+    detFit <- .detectionFitColumns(
+        fitOn, ncol(values), sampleRoles, isolateFitMask
+    )
     subVals <- .filterByDetection(symVals, minDetection, "median", detFit)
     subAbove <- if (!is.null(aboveLimit)) {
         aboveLimit[rownames(subVals), , drop = FALSE]
@@ -847,12 +1398,13 @@ NULL
     }
     factors <- rawMed / targetMed
     names(factors) <- colnames(values)
-    .checkSampleNormFactors(
+    factors <- .checkSampleNormFactors(
         factors, obsCounts, colnames(values), "Median normalization",
-        isLog = FALSE, ionMode = ionMode
+        isLog = FALSE, ionMode = ionMode, sampleRoles = sampleRoles
     )
     sparse <- .warnSparseFactors(
-        obsCounts, colnames(values), "median", subAbove, ionMode = ionMode
+        obsCounts, colnames(values), "median", subAbove, ionMode = ionMode,
+        sampleRoles = sampleRoles
     )
     qSup <- .quotientSupportSummary(
         obsCounts, colnames(values), nrow(values), nrow(subVals), nrow(subVals)
@@ -894,7 +1446,9 @@ NULL
     ionMode = NULL
 ) {
     symVals <- .subsetRowsForFactor(values, featureMask)
-    detFit <- if (isTRUE(isolateFitMask)) fitOn else NULL
+    detFit <- .detectionFitColumns(
+        fitOn, ncol(values), sampleRoles, isolateFitMask
+    )
     subVals <- .filterByDetection(symVals, minDetection, "median", detFit)
     subAbove <- if (!is.null(aboveLimit)) {
         aboveLimit[rownames(subVals), , drop = FALSE]
@@ -912,12 +1466,13 @@ NULL
     }
     shifts <- rawMed - targetMed
     names(shifts) <- colnames(values)
-    .checkSampleNormFactors(
+    shifts <- .checkSampleNormFactors(
         shifts, obsCounts, colnames(values), "Median normalization",
-        isLog = TRUE, ionMode = ionMode
+        isLog = TRUE, ionMode = ionMode, sampleRoles = sampleRoles
     )
     sparse <- .warnSparseFactors(
-        obsCounts, colnames(values), "median", subAbove, ionMode = ionMode
+        obsCounts, colnames(values), "median", subAbove, ionMode = ionMode,
+        sampleRoles = sampleRoles
     )
     qSup <- .quotientSupportSummary(
         obsCounts, colnames(values), nrow(values), nrow(subVals), nrow(subVals)
@@ -994,12 +1549,12 @@ NULL
                 class = "mastro_error_requirement"
             )
         }
-        missPerFeat <- rowSums(is.na(subVals))
+        missPerFeat <- rowSums(is.na(chkMat))
         bestIdx <- which.min(missPerFeat)
-        dropNames <- colnames(subVals)[is.na(subVals[bestIdx, ])]
+        dropNames <- colnames(chkMat)[is.na(chkMat[bestIdx, ])]
         altMethod <- if (nrow(subVals) >= 20L) "pqn" else "mstus"
         canDrop <- length(dropNames) > 0L &&
-            (ncol(subVals) - length(dropNames)) >= 2L
+            (ncol(chkMat) - length(dropNames)) >= 2L
         adv <- if (canDrop) {
             sprintf(
                 paste(
@@ -1033,26 +1588,40 @@ NULL
     complete
 }
 
-.totalSumFactors <- function(subVals, complete, fitOn, isolateFitMask) {
+.totalSumFactors <- function(subVals, complete, fitOn) {
     compMat <- subVals[complete, , drop = FALSE]
     fitMat <- compMat[, fitOn, drop = FALSE]
-    targetSum <- stats::median(MatrixGenerics::colSums2(fitMat), na.rm = TRUE)
+    fitComplete <- colSums(is.na(fitMat)) == 0L
+    if (any(fitComplete)) {
+        targetSum <- stats::median(
+            MatrixGenerics::colSums2(fitMat[, fitComplete, drop = FALSE]),
+            na.rm = TRUE
+        )
+    } else {
+        targetSum <- stats::median(
+            MatrixGenerics::colSums2(fitMat, na.rm = TRUE), na.rm = TRUE
+        )
+    }
     factors <- MatrixGenerics::colSums2(compMat) / targetSum
-    if (isTRUE(isolateFitMask)) {
-        for (j in setdiff(seq_len(ncol(subVals)), fitOn)) {
+    partialCols <- which(colSums(is.na(compMat)) > 0L)
+    if (length(partialCols) > 0L) {
+        for (j in partialCols) {
             colV <- compMat[, j]
-            if (!anyNA(colV)) {
-                next
-            }
             obsJ <- !is.na(colV)
             if (!any(obsJ)) {
                 factors[j] <- NA_real_
             } else {
-                refJ <- stats::median(
-                    MatrixGenerics::colSums2(fitMat[obsJ, , drop = FALSE]),
-                    na.rm = TRUE
-                )
-                factors[j] <- sum(colV[obsJ]) / refJ
+                fitSub <- fitMat[obsJ, , drop = FALSE]
+                okFit <- colSums(is.na(fitSub)) == 0L
+                if (!any(okFit)) {
+                    factors[j] <- NA_real_
+                } else {
+                    refJ <- stats::median(
+                        MatrixGenerics::colSums2(fitSub[, okFit, drop = FALSE]),
+                        na.rm = TRUE
+                    )
+                    factors[j] <- sum(colV[obsJ]) / refJ
+                }
             }
         }
     }
@@ -1062,7 +1631,8 @@ NULL
 
 .normTotalSum <- function(
     values, fitOn = seq_len(ncol(values)), featureMask = NULL,
-    aboveLimit = NULL, isolateFitMask = FALSE, ionMode = NULL
+    aboveLimit = NULL, isolateFitMask = FALSE, ionMode = NULL,
+    sampleRoles = NULL
 ) {
     subVals <- .subsetRowsForFactor(values, featureMask)
     subAbove <- if (!is.null(aboveLimit)) {
@@ -1070,35 +1640,57 @@ NULL
     } else {
         NULL
     }
-    detFit <- if (isTRUE(isolateFitMask)) fitOn else NULL
+    detFit <- .detectionFitColumns(
+        fitOn, ncol(values), sampleRoles, isolateFitMask
+    )
     complete <- .completeRowsForSum(subVals, subAbove, fitOn = detFit)
-    ts <- .totalSumFactors(subVals, complete, fitOn, isolateFitMask)
+    ts <- .totalSumFactors(subVals, complete, fitOn)
     factors <- ts$factors
     obsCounts <- colSums(is.finite(subVals[complete, , drop = FALSE]))
-    .checkSampleNormFactors(
+    factors <- .checkSampleNormFactors(
         factors, obsCounts, colnames(values), "Total-sum normalization",
-        isLog = FALSE, ionMode = ionMode
+        isLog = FALSE, ionMode = ionMode, sampleRoles = sampleRoles
     )
     sparse <- .warnSparseFactors(
         obsCounts, colnames(values), "total-sum factor",
         if (!is.null(subAbove)) subAbove[complete, , drop = FALSE] else NULL,
-        ionMode = ionMode
+        ionMode = ionMode, sampleRoles = sampleRoles
     )
+    refSpec <- MatrixGenerics::rowMedians(
+        subVals[, fitOn, drop = FALSE], na.rm = TRUE
+    )
+    validRef <- is.finite(refSpec) & refSpec > 0
+    sym <- if (sum(validRef) >= 5L) {
+        s <- .computeSymmetryStats(
+            log2(subVals[validRef, , drop = FALSE] / refSpec[validRef])
+        )
+        .warnUnbalancedSymmetry(.nonBlankSymmetry(s, sampleRoles), "totalSum")
+        s
+    } else {
+        NULL
+    }
     list(
         values = sweep(values, 2L, factors, "/"),
         factors = factors,
-        learned = list(
-            targetSum = ts$targetSum,
-            nFeaturesUsed = sum(complete),
-            nFeaturesIncomplete = sum(!complete),
-            sparseFactorSamples = sparse
-        )
+        learned = c(
+            list(
+                targetSum = ts$targetSum,
+                nFeaturesUsed = sum(complete),
+                nFeaturesIncomplete = sum(!complete),
+                sparseFactorSamples = sparse
+            ),
+            if (!is.null(sym)) list(symmetryFactors = sym$sf)
+        ),
+        diagnostics = if (!is.null(sym)) {
+            list(symmetrySummary = .symmetrySummaryFrame(sym))
+        }
     )
 }
 
 ## MS total useful signal (Warrack et al. 2009,
 ## doi:10.1016/j.jchromb.2009.01.007): sum over features detected in at least
-## `minDetection` (0.90) of all samples; never lowers threshold silently.
+## `minDetection` (0.90) of active non-blank, non-dilution samples; never
+## lowers threshold silently.
 .normMSTUS <- function(
     values,
     fitOn = seq_len(ncol(values)),
@@ -1106,10 +1698,13 @@ NULL
     featureMask = NULL,
     aboveLimit = NULL,
     isolateFitMask = FALSE,
-    ionMode = NULL
+    ionMode = NULL,
+    sampleRoles = NULL
 ) {
     subVals <- .subsetRowsForFactor(values, featureMask)
-    detFit <- if (isTRUE(isolateFitMask)) fitOn else NULL
+    detFit <- .detectionFitColumns(
+        fitOn, ncol(values), sampleRoles, isolateFitMask
+    )
     useful <- .filterByDetection(subVals, minDetection, "MSTUS", detFit)
     subAbove <- if (!is.null(aboveLimit)) {
         aboveLimit[rownames(useful), , drop = FALSE]
@@ -1128,23 +1723,42 @@ NULL
     }
     factors <- sums / targetSum
     names(factors) <- colnames(values)
-    .checkSampleNormFactors(
+    factors <- .checkSampleNormFactors(
         factors, obsCounts, colnames(values), "MSTUS", isLog = FALSE,
-        ionMode = ionMode
+        ionMode = ionMode, sampleRoles = sampleRoles
     )
     sparse <- .warnSparseFactors(
         obsCounts, colnames(values), "useful-signal sum",
-        subAbove, ionMode = ionMode
+        subAbove, ionMode = ionMode, sampleRoles = sampleRoles
     )
+    refSpec <- MatrixGenerics::rowMedians(
+        subVals[, fitOn, drop = FALSE], na.rm = TRUE
+    )
+    validRef <- is.finite(refSpec) & refSpec > 0
+    sym <- if (sum(validRef) >= 5L) {
+        s <- .computeSymmetryStats(
+            log2(subVals[validRef, , drop = FALSE] / refSpec[validRef])
+        )
+        .warnUnbalancedSymmetry(.nonBlankSymmetry(s, sampleRoles), "mstus")
+        s
+    } else {
+        NULL
+    }
     list(
         values = sweep(values, 2L, factors, "/"),
         factors = factors,
-        learned = list(
-            targetSum = targetSum,
-            minDetection = minDetection,
-            nUsefulFeatures = nrow(useful),
-            sparseFactorSamples = sparse
-        )
+        learned = c(
+            list(
+                targetSum = targetSum,
+                minDetection = minDetection,
+                nUsefulFeatures = nrow(useful),
+                sparseFactorSamples = sparse
+            ),
+            if (!is.null(sym)) list(symmetryFactors = sym$sf)
+        ),
+        diagnostics = if (!is.null(sym)) {
+            list(symmetrySummary = .symmetrySummaryFrame(sym))
+        }
     )
 }
 
@@ -1659,16 +2273,16 @@ NULL
         uncLine <- if (identical(method, "lipidClassIS")) {
             .cliLiteral(sprintf(
                 paste(
-                    "%d sample(s) lack every internal standard of that class",
-                    "and those class(es) were left uncorrected: %s."
+                    "%d sample(s) lack every internal standard of that class;",
+                    "affected feature values were set to missing (NA): %s."
                 ),
                 length(perUnc), paste(perUnc, collapse = ", ")
             ))
         } else {
             .cliLiteral(sprintf(
                 paste(
-                    "%d sample(s) lack every pooled internal standard and",
-                    "were left uncorrected: %s."
+                    "%d sample(s) lack every pooled internal standard;",
+                    "affected feature values were set to missing (NA): %s."
                 ),
                 length(perUnc), paste(perUnc, collapse = ", ")
             ))
@@ -1963,9 +2577,75 @@ NULL
     }
 }
 
+## Validates log-scale internal-standard matrix for NOMIS and CCMN: drops any
+## standard completely missing or non-positive across `fitOn` (aborting if
+## none remain), and warns when isolated missing/non-positive entries are
+## mean-filled to zero after centering.
+.prepareLogISMatrix <- function(logIS, fitOn, methodLabel) {
+    obsFit <- rowSums(is.finite(logIS[, fitOn, drop = FALSE]))
+    badRows <- obsFit == 0L
+    dropped <- character()
+    if (any(badRows)) {
+        dropped <- .skippedFeatureIds(logIS, badRows)
+        if (all(badRows)) {
+            .mastroAbort(
+                .cliLiteral(sprintf(
+                    paste(
+                        "%s has no usable internal standards with finite",
+                        "positive values in the fitting samples."
+                    ),
+                    methodLabel
+                )),
+                class = "mastro_error_assumption"
+            )
+        }
+        .mastroWarn(
+            .cliLiteral(sprintf(
+                paste(
+                    "%s dropped %d internal standard(s) with no finite",
+                    "positive values in the fitting samples: %s."
+                ),
+                methodLabel, length(dropped), .formatExamples(dropped)
+            )),
+            class = "mastro_warning_assumption"
+        )
+        logIS <- logIS[!badRows, , drop = FALSE]
+    }
+    badCells <- !is.finite(logIS)
+    nBad <- sum(badCells)
+    if (nBad > 0L) {
+        badSampIdx <- which(colSums(badCells) > 0L)
+        badSampIds <- .sampleLabels(logIS, badSampIdx)
+        .mastroWarn(
+            c(
+                .cliLiteral(sprintf(
+                    paste(
+                        "%s found %d missing or non-positive internal-standard",
+                        "entry/entries across %d sample(s) (%s) and",
+                        "mean-centered them to 0."
+                    ),
+                    methodLabel, nBad, length(badSampIds),
+                    .formatExamples(badSampIds)
+                )),
+                "i" = paste(
+                    "Verify internal-standard peaks or exclude affected",
+                    "samples before normalizing."
+                )
+            ),
+            class = "mastro_warning_assumption"
+        )
+    }
+    list(
+        logIS = logIS, nImputedISCells = as.integer(nBad),
+        droppedStandards = dropped
+    )
+}
+
 .fitNomisLog <- function(
     logVals, logIS, fitOn, ridge = 1e-4, aboveLimit = NULL
 ) {
+    prep <- .prepareLogISMatrix(logIS, fitOn, "NOMIS")
+    logIS <- prep$logIS
     zMean <- rowMeans(logIS[, fitOn, drop = FALSE], na.rm = TRUE)
     zMat <- t(logIS - zMean)
     zMat[!is.finite(zMat)] <- 0
@@ -2005,7 +2685,12 @@ NULL
     )
     list(
         values = out,
-        learned = list(coefficients = betas, skippedFeatures = skippedIds)
+        learned = list(
+            coefficients = betas,
+            skippedFeatures = skippedIds,
+            nImputedISCells = prep$nImputedISCells,
+            droppedStandards = prep$droppedStandards
+        )
     )
 }
 
@@ -2035,6 +2720,45 @@ NULL
     list(values = res$values / toLog2, learned = res$learned)
 }
 
+.finalizeLipidClassIS <- function(
+    out, values, uncovered, badCols, badFeats, missFrames
+) {
+    if (length(uncovered) > 0L) {
+        .mastroWarn(
+            .cliLiteral(sprintf(
+                "No internal standard for lipid class(es) %s; left unchanged.",
+                .formatExamples(uncovered)
+            )),
+            class = "mastro_warning_requirement"
+        )
+    }
+    sortedBad <- sort(badCols)
+    missingSamples <- if (length(sortedBad) == 0L) {
+        character()
+    } else if (!is.null(colnames(values))) {
+        colnames(values)[sortedBad]
+    } else {
+        as.character(sortedBad)
+    }
+    missDf <- if (length(missFrames) > 0L) {
+        do.call(rbind, missFrames)
+    } else {
+        data.frame(
+            sample = character(), missing = character(),
+            stringsAsFactors = FALSE
+        )
+    }
+    list(
+        values = out,
+        learned = list(
+            uncoveredClasses = uncovered,
+            missingISSamples = missingSamples,
+            affectedFeatures = badFeats
+        ),
+        diagnostics = list(missingStandardDetails = missDf)
+    )
+}
+
 ## Lipid-class internal-standard matching (Koelmel et al. 2019,
 ## doi:10.1186/s12859-019-2803-8): normalizes each lipid class by the internal
 ## standard(s) measured in the same class and ion mode.
@@ -2049,6 +2773,9 @@ NULL
     classes <- unique(lipidClass)
     uncovered <- character()
     missFrames <- list()
+    badCols <- integer()
+    badFeats <- character()
+    featIds <- .orDefault(rownames(values), as.character(seq_len(nrow(values))))
     for (cls in classes) {
         cRows <- lipidClass == cls
         isMatch <- which(isLipidClass == cls)
@@ -2071,31 +2798,19 @@ NULL
             missFrames[[length(missFrames) + 1L]] <- md
         }
         fac <- prof / medVal
-        fac[!is.finite(fac)] <- 1
-        out[cRows, ] <- sweep(values[cRows, , drop = FALSE], 2L, fac, "/")
+        badFac <- !is.finite(fac) | fac <= 0
+        if (any(badFac)) {
+            out[cRows, badFac] <- NA_real_
+            badCols <- union(badCols, which(badFac))
+            badFeats <- union(badFeats, featIds[cRows])
+        }
+        if (any(!badFac)) {
+            out[cRows, !badFac] <- sweep(
+                values[cRows, !badFac, drop = FALSE], 2L, fac[!badFac], "/"
+            )
+        }
     }
-    if (length(uncovered) > 0L) {
-        .mastroWarn(
-            .cliLiteral(sprintf(
-                "No internal standard for lipid class(es) %s; left unchanged.",
-                .formatExamples(uncovered)
-            )),
-            class = "mastro_warning_requirement"
-        )
-    }
-    missDf <- if (length(missFrames) > 0L) {
-        do.call(rbind, missFrames)
-    } else {
-        data.frame(
-            sample = character(), missing = character(),
-            stringsAsFactors = FALSE
-        )
-    }
-    list(
-        values = out,
-        learned = list(uncoveredClasses = uncovered),
-        diagnostics = list(missingStandardDetails = missDf)
-    )
+    .finalizeLipidClassIS(out, values, uncovered, badCols, badFeats, missFrames)
 }
 
 .normLipidClassISLog <- function(
@@ -2222,12 +2937,21 @@ NULL
     rowMeans(sorted)
 }
 
-.quantileMap <- function(values, target, aboveLimit = NULL) {
+.quantileMap <- function(
+    values, target, aboveLimit = NULL, sampleRoles = NULL, ionMode = NULL
+) {
     grid <- seq(0, 1, length.out = nrow(values))
     out <- values
+    isBlank <- .isBlankRole(sampleRoles, ncol(values))
+    sparseBlanks <- character()
     for (j in seq_len(ncol(values))) {
         obs <- !is.na(values[, j])
         nObs <- sum(obs)
+        if (isBlank[j] && nObs < 2L) {
+            out[, j] <- NA_real_
+            sparseBlanks <- c(sparseBlanks, .quantileSampleId(values, j))
+            next
+        }
         if (nObs == 0L) {
             next
         }
@@ -2244,35 +2968,53 @@ NULL
         relRank <- (rank(values[obs, j]) - 1) / (nObs - 1)
         out[obs, j] <- stats::approx(grid, target, relRank, ties = "ordered")$y
     }
+    .warnUnmeasurableBlanks(
+        sparseBlanks, "Quantile normalization", ionMode = ionMode
+    )
     out
 }
 
-.quantileNormalize <- function(values, fitOn, aboveLimit = NULL) {
+.quantileNormalize <- function(
+    values, fitOn, aboveLimit = NULL, sampleRoles = NULL, ionMode = NULL
+) {
     if (ncol(values) < 2L) {
         return(list(values = values, learned = list()))
     }
     target <- .quantileTarget(values, fitOn, aboveLimit)
     list(
-        values = .quantileMap(values, target, aboveLimit),
+        values = .quantileMap(
+            values, target, aboveLimit, sampleRoles = sampleRoles,
+            ionMode = ionMode
+        ),
         learned = list(targetDistribution = target)
     )
 }
 
 .normQuantile <- function(
     values, fitOn = seq_len(ncol(values)), sampleRoles = NULL,
-    aboveLimit = NULL
+    aboveLimit = NULL, ionMode = NULL
 ) {
     refSpec <- MatrixGenerics::rowMedians(
         values[, fitOn, drop = FALSE], na.rm = TRUE
     )
     validRef <- is.finite(refSpec) & refSpec > 0
-    if (sum(validRef) >= 5L) {
-        sym <- .computeSymmetryStats(
+    sym <- if (sum(validRef) >= 5L) {
+        s <- .computeSymmetryStats(
             log2(values[validRef, , drop = FALSE] / refSpec[validRef])
         )
-        .warnUnbalancedSymmetry(.nonBlankSymmetry(sym, sampleRoles), "quantile")
+        .warnUnbalancedSymmetry(.nonBlankSymmetry(s, sampleRoles), "quantile")
+        s
+    } else {
+        NULL
     }
-    .quantileNormalize(values, fitOn, aboveLimit)
+    res <- .quantileNormalize(
+        values, fitOn, aboveLimit, sampleRoles = sampleRoles, ionMode = ionMode
+    )
+    if (!is.null(sym)) {
+        res$learned$symmetryFactors <- sym$sf
+        res$diagnostics <- list(symmetrySummary = .symmetrySummaryFrame(sym))
+    }
+    res
 }
 
 ## Log-scale form: the same steps on the log values (not equivalent to the
@@ -2281,26 +3023,37 @@ NULL
 ## skipped when the base is unknown (`NA`): the values do not depend on it.
 .normQuantileLog <- function(
     values, fitOn = seq_len(ncol(values)), logBase = 2, sampleRoles = NULL,
-    aboveLimit = NULL
+    aboveLimit = NULL, ionMode = NULL
 ) {
     refSpec <- MatrixGenerics::rowMedians(
         values[, fitOn, drop = FALSE], na.rm = TRUE
     )
     sym <- .logSymmetryStats(values - refSpec, logBase)
     .warnUnbalancedSymmetry(.nonBlankSymmetry(sym, sampleRoles), "quantile")
-    .quantileNormalize(values, fitOn, aboveLimit)
+    res <- .quantileNormalize(
+        values, fitOn, aboveLimit, sampleRoles = sampleRoles, ionMode = ionMode
+    )
+    res$learned$symmetryFactors <- sym$sf
+    res$diagnostics <- list(symmetrySummary = .symmetrySummaryFrame(sym))
+    res
 }
 
-## TRUE when `fitOn` covers every non-blank column (or every column when
-## `sampleRoles` is not supplied). Allows blank-excluded default fits while
-## refusing held-out study or pooled-QC subsets.
+## TRUE when `fitOn` covers every non-blank, non-dilution column (or every
+## non-blank / every column when none remain or `sampleRoles` is not supplied).
+## Allows blank/dilution-excluded default fits while refusing held-out study or
+## pooled-QC subsets.
 .isAllNonBlankSamples <- function(fitOn, nCol, sampleRoles = NULL) {
     needed <- if (is.null(sampleRoles)) {
         seq_len(nCol)
     } else {
-        which(!(as.character(sampleRoles) %in% c(
-            "processBlank", "solventBlank"
+        roles <- as.character(sampleRoles)
+        keep <- which(!(roles %in% c(
+            "processBlank", "solventBlank", "dilutionQC"
         )))
+        if (length(keep) == 0L) {
+            keep <- which(!(roles %in% c("processBlank", "solventBlank")))
+        }
+        keep
     }
     length(needed) > 0L && all(needed %in% fitOn)
 }
@@ -2504,6 +3257,8 @@ NULL
 ## Assumes the standards carry the technical variation once the study design
 ## is projected out. Label-aware (`usesLabels = TRUE`).
 .ccmnScores <- function(logIS, groupVec, fitSet, nComp) {
+    prep <- .prepareLogISMatrix(logIS, fitSet, "CCMN")
+    logIS <- prep$logIS
     grpFit <- as.character(groupVec[fitSet])
     center <- rowMeans(logIS[, fitSet, drop = FALSE], na.rm = TRUE)
     zAll <- t(logIS - center)
@@ -2525,7 +3280,9 @@ NULL
         scores = zAll %*% rot,
         learned = list(
             nComp = k, rotation = rot, standardCenter = center,
-            groupMeans = grpMeans
+            groupMeans = grpMeans,
+            nImputedISCells = prep$nImputedISCells,
+            droppedStandards = prep$droppedStandards
         )
     )
 }
@@ -2642,9 +3399,15 @@ NULL
     invisible(NULL)
 }
 
-.warnEigenMSUnlabeled <- function(sampleIds) {
+.warnEigenMSUnlabeled <- function(sampleIds, stepWarnOnce = NULL) {
     if (length(sampleIds) == 0L) {
         return(invisible(NULL))
+    }
+    if (!is.null(stepWarnOnce) && isTRUE(stepWarnOnce$eigenMSUnlabeled)) {
+        return(invisible(NULL))
+    }
+    if (!is.null(stepWarnOnce)) {
+        stepWarnOnce$eigenMSUnlabeled <- TRUE
     }
     .mastroWarn(
         c(
@@ -2704,7 +3467,8 @@ NULL
     values,
     fitOn = seq_len(ncol(values)),
     groupVec = NULL,
-    sampleRoles = NULL
+    sampleRoles = NULL,
+    stepWarnOnce = NULL
 ) {
     .requireBackend("ProteoMM", "eigenMS")
     labeled <- .labeledBackendCols(groupVec, sampleRoles)
@@ -2725,7 +3489,7 @@ NULL
     } else {
         as.character(unlabIdx)
     }
-    .warnEigenMSUnlabeled(unlabeled)
+    .warnEigenMSUnlabeled(unlabeled, stepWarnOnce = stepWarnOnce)
     subMat <- values[, labeled, drop = FALSE]
     rowInfo <- data.frame(
         featureId = rownames(subMat), row.names = rownames(subMat)
@@ -2753,15 +3517,29 @@ NULL
     normSub <- as.matrix(m2$norm_m)
     out <- values
     commonRows <- intersect(rownames(values), rownames(normSub))
+    droppedRows <- setdiff(rownames(values), commonRows)
+    learned$droppedFeatures <- droppedRows
+    if (length(droppedRows) > 0L) {
+        .warnFeaturesUnchanged(
+            droppedRows,
+            "were dropped by ProteoMM::eig_norm1() as too sparse",
+            "Exclude sparse features first with `filterFeatures()`, or impute."
+        )
+    }
     out[commonRows, labeled] <- normSub[commonRows, , drop = FALSE]
     list(values = out, learned = learned)
 }
 
-## Active non-blank sample IDs (`processBlank` and `solventBlank` excluded)
-## for default `reference = "all"` normalization fits; falls back to `NULL`
-## (all active samples) if every active sample is a blank.
+## Active non-blank, non-dilution sample IDs (`processBlank`, `solventBlank`,
+## and `dilutionQC` excluded) for default `reference = "all"` normalization
+## and transformation fits; falls back to non-blank active samples if all
+## non-blanks are `dilutionQC`, or `NULL` if every active sample is a blank.
 .nonBlankActiveNames <- function(x) {
-    keep <- .activeSamples(x) & !.selectSampleMask(x, "blank")
+    nonBlank <- .activeSamples(x) & !.selectSampleMask(x, "blank")
+    keep <- nonBlank & !.selectSampleMask(x, "dilutionQC")
+    if (!any(keep)) {
+        keep <- nonBlank
+    }
     if (!any(keep)) {
         return(NULL)
     }
@@ -2834,8 +3612,12 @@ NULL
     }
     if (identical(featureSubset, "complete")) {
         nonBlank <- .activeSamples(x) & !.selectSampleMask(x, "blank")
+        refMask <- nonBlank & !.selectSampleMask(x, "dilutionQC")
+        if (!any(refMask)) {
+            refMask <- nonBlank
+        }
         mat <- SummarizedExperiment::assay(x, fromLayer)[
-            actFeat, nonBlank, drop = FALSE
+            actFeat, refMask, drop = FALSE
         ]
         keepNames <- rownames(mat)[rowMeans(!is.na(mat)) >= 0.95]
         return(keepNames)
@@ -3030,7 +3812,9 @@ NULL
 }
 
 ## Validates and converts raw `specificGravity` column values to double without
-## silently coercing factors, non-NA logicals, or unparseable text.
+## silently coercing factors, non-NA logicals, or unparseable text: R's
+## warning on such text is replaced by the error below, which names the
+## samples.
 .parseSpecificGravity <- function(vals, sampleIds = NULL) {
     if (is.numeric(vals)) {
         return(as.numeric(vals))
@@ -3422,14 +4206,16 @@ NULL
 #' @param reference Optional reference specification for factor-based methods:
 #'     `"all"` (default), `"pooledQC"`, `"study"`, a sample ID, or a level of
 #'     `group` (which marks the layer as having used biological group labels).
-#'     The default `"all"` uses all active non-blank samples so `processBlank`
-#'     and `solventBlank` injections never pull the reference spectrum. Neither
-#'     `"pqn"` nor `"mdfc"` requires pooled QCs or a control group.
+#'     The default `"all"` uses all active samples except blanks
+#'     (`processBlank`, `solventBlank`) and dilution QCs, so that neither pulls
+#'     the reference spectrum. Neither `"pqn"` nor `"mdfc"` requires pooled QCs
+#'     or a control group.
 #' @param featureSubset Optional subset of features from which dilution factors
 #'     are estimated:
 #' - `"all"` (default): all active features.
 #' - `"qcStable"`: features with `qcRSD <= 30`.
-#' - `"complete"`: features observed in >= 95% of samples.
+#' - `"complete"`: features observed in >= 95% of the active samples except
+#'   blanks and dilution QCs.
 #' - A character vector of feature IDs.
 #' @param name Character string naming the new layer (`"normalized"` by
 #'     default).
@@ -3438,12 +4224,12 @@ NULL
 #' For biofluids and general untargeted metabolomics, probabilistic quotient
 #' normalization (`"pqn"`, Dieterle et al. 2006) is the default. It uses the
 #' median quotient across features, needs no pooled QCs or control group (the
-#' default `reference = "all"` takes the median across all active non-blank
-#' samples), and runs Low et al. (2024)'s label-free symmetry-factor diagnostic
-#' with a sampling-aware expected band (at least 0.80--1.25 and widening with
-#' finite feature count and quotient spread; blanks are left out of the
-#' reference and symmetry check, and any warning reports the observed symmetry
-#' factor alongside its expected spread). In small, noisy
+#' default `reference = "all"` takes the median across all active samples except
+#' blanks and dilution QCs), and runs Low et al. (2024)'s label-free
+#' symmetry-factor diagnostic with a sampling-aware expected band (at least
+#' 0.80--1.25 and widening with finite feature count and quotient spread; blanks
+#' are left out of the reference and symmetry check, and any warning reports the
+#' observed symmetry factor alongside its expected spread). In small, noisy
 #' panels the widened band has limited power to detect moderate asymmetry, so
 #' silence of the warning is not evidence of symmetry. In particular, when
 #' roughly half (about 50%--55%) of a sample's features shift together, even
@@ -3451,9 +4237,30 @@ NULL
 #' midpoint and the sample is usually not flagged while its PQN factor is
 #' biased (see `plotSymmetry()`). Do not switch
 #' normalization methods on the symmetry warning alone: inspect with
-#' `assessNormalization()` and `plotSymmetry()`, compare against a measured
-#' physiological dilution column via `method = "measuredFactor"` when available,
-#' or evaluate sensitivity across `"pqn"` and `"mdfc"` in `assessRobustness()`.
+#' `assessNormalization()` and `plotSymmetry()`, and compare against a measured
+#' physiological dilution column via `method = "measuredFactor"` when available.
+#' Sensitivity across `"pqn"` and `"mdfc"` in `assessRobustness()` is read in
+#' one direction only: a disagreement between the two can reveal an unbalanced
+#' change, whereas their agreement does not confirm a balanced one, because
+#' both methods rest on the assumption that most features are unchanged.
+#' When the group column is present, the symmetry factors of the study samples
+#' are also compared between the study groups (Kruskal-Wallis test on the log
+#' symmetry factors; rank eta squared as the effect size) for `"pqn"`,
+#' `"mdfc"`, `"median"`, `"quantile"`, `"totalSum"`, and `"mstus"`, and a
+#' warning names the groups when they differ strongly (`p < 0.01` and rank
+#' eta squared of at least 0.14). Very small group sizes (such as 4 vs 4)
+#' cannot reach `p < 0.01` under Kruskal-Wallis even under complete separation,
+#' so silence on small cohorts does not confirm balanced change; the stored
+#' `assessNormalization()` diagnostic records the minimum achievable p-value
+#' (`minAchievableP`, `underpowered`) and exact Wilcoxon p-value for two
+#' untied groups (`exactPValue`). A complementary dilution-invariant check also
+#' tests whether per-feature median differences between study groups split into
+#' two separate modes with at least 30% of the features in the smaller one,
+#' catching large split shifts where the single-sample symmetry factor
+#' collapses toward 1.0. A pure
+#' difference in dilution between the groups triggers neither check. Both
+#' comparisons read the group labels only to warn: they change no factor and do
+#' not mark the layer as label-using.
 #' `"mdfc"` (Yu & Huan 2022; Low et al. 2024) estimates each sample's dilution
 #' factor from the kernel-density mode of log2 quotients and requires no pooled
 #' QCs or control group. Factors are computed separately per ion mode whenever
@@ -3485,14 +4292,15 @@ NULL
 #' the affected samples, and `missingISSamples` / `affectedFeatures` are
 #' recorded in `provenance(x)`. In `"bmis"`, candidate standards and the
 #' unnormalized baseline are compared on the same set of pooled QCs. For
-#' `"pqn"`, `"median"`, and `"mstus"`, any sample with zero usable positive
-#' observations aborts with `mastro_error_assumption` (while `"totalSum"`
-#' aborts with `mastro_error_requirement` when no feature is observed across
-#' all samples). For `"pqn"`, `"mdfc"`,
-#' and `"median"`, the number of finite quotients backing each sample's factor
-#' is recorded as `quotientSupport` in the step provenance (`learned` and
-#' `diagnostics`, per ion mode when multiple modes are present) and printed
-#' when `verbose = TRUE`.
+#' `"pqn"`, `"mdfc"`, `"median"`, and `"mstus"`, any sample other than a blank
+#' with zero usable positive observations aborts with `mastro_error_assumption`.
+#' A blank without usable values is set to `NA` with a warning that names it.
+#' `"totalSum"` aborts with `mastro_error_requirement` when no feature is
+#' observed in every active non-blank, non-dilution sample. For `"pqn"`,
+#' `"mdfc"`, and `"median"`, the number of finite quotients backing each
+#' sample's factor is recorded as `quotientSupport` in the step provenance
+#' (`learned` and `diagnostics`, per ion mode when multiple modes are present)
+#' and printed when `verbose = TRUE`.
 #'
 #' @section What it needs:
 #' Per-ion-mode active feature minimums are enforced consistently across
@@ -3529,10 +4337,11 @@ NULL
 #' - Label-aware methods (`"classQuantile"`, `"ccmn"`, `"eigenMS"`): require a
 #'   grouping column. Supply `group` labels in `colData(x)`.
 #'
-#' `"totalSum"` sums only the features observed in every sample; `"median"`
-#' and `"mstus"` use the features observed in at least `minDetection` of all
-#' samples. With `featureSubset`, every ion mode must keep the method's
-#' minimum number of features.
+#' `"totalSum"` sums only the features observed in every active non-blank,
+#' non-dilution sample; `"median"` and `"mstus"` use the features observed in
+#' at least `minDetection` of active non-blank, non-dilution samples. With
+#' `featureSubset`, every ion mode must keep the method's minimum number of
+#' features.
 #'
 #' @return `x` (`MastroExperiment`) with one new assay layer `name`,
 #'     synchronized internal standards, and one provenance record.
@@ -3631,7 +4440,10 @@ normalizeSamples <- function(
     )
     .warnMissingISInSamples(out, method)
     .informQuotientSupport(out, method, verbose)
-    out
+    .warnSymmetryByGroup(
+        out, method, gCol, qcSamples, fromLayer = resolved$layer
+    )
+    .appendPostStepWarnings(out)
 }
 
 ## ---- Method registrations (15 normalization methods) ----
@@ -3825,7 +4637,7 @@ normalizeSamples <- function(
     label = "EigenMS SVD residual normalization",
     worker = .runEigenMSWorker,
     scale = "log", sets = "normalized", fitOn = "all",
-    requires = "groupLabels", perIonMode = FALSE, isMode = "skip",
+    requires = "groupLabels", perIonMode = TRUE, isMode = "skip",
     usesLabels = TRUE, fitted = TRUE, stochastic = TRUE, complexity = 4L,
     minFeatures = 15L, allowsNA = FALSE, package = "ProteoMM",
     assumptions = "Major residual SVD trends after group ANOVA are technical.",

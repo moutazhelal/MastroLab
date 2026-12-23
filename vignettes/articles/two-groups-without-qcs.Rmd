@@ -138,9 +138,8 @@ Neither `"pqn"` (probabilistic quotient normalization, the default of
 `normalizeSamples()`) nor `"mdfc"` (maximal density fold change) requires
 pooled QCs or a designated control group. By default (`reference = "all"`),
 both build their reference spectrum as the per-feature median across all active
-non-blank samples (`processBlank` and `solventBlank` injections are
-excluded). Here we apply `"pqn"` and a `"log"` transformation
-(`transformValues()` has no default) as examples, not a fixed
+samples except blanks and dilution QCs. Here we apply `"pqn"` and a `"log"`
+transformation (`transformValues()` has no default) as examples, not a fixed
 recommendation for your data:
 
 ```{r pretreat}
@@ -157,9 +156,10 @@ a sampling-aware band (at least `0.80`–`1.25`, widened automatically for small
 feature counts and wide feature spread). On these simulated data the record
 holds `r length(unlist(record$warnings))` warning(s) across the steps above
 (read them directly on your own data without `suppressWarnings()`). Do not
-switch to `"mdfc"` on a symmetry warning alone: inspect `plotSymmetry()` and
-`plotDisagreement()`, anchor to `"measuredFactor"` when available, or compare
-`"pqn"` and `"mdfc"` in `assessRobustness()`.
+switch to `"mdfc"` on a symmetry warning alone: run `assessNormalization()`,
+inspect `plotSymmetry()` and `plotDisagreement()`, and anchor to `"measuredFactor"` when available. In
+`assessRobustness()`, a disagreement between `"pqn"` and `"mdfc"` can reveal an
+unbalanced change; their agreement does not confirm a balanced one.
 
 To choose a normalization with evidence on this linear, standard-free cohort,
 `assessNormalization()` evaluates the eligible candidates:
@@ -242,7 +242,10 @@ table(valueStatus(d))
 By default a value below the limit of quantification counts as detected
 (`detectedStates`, as in `qcMetrics()`), and `"notDetected"` never does.
 The test is Fisher's exact test on detected and not detected samples by
-group:
+group. The samples of this table come from one batch. With several batches,
+add `batch = "batch"` to compare the groups within the batches; otherwise a
+metabolite detected less often in one batch counts as a group difference where
+the groups are uneven over the batches.
 
 ```{r detection-test}
 d <- testDetection(d, group = "group", contrast = c("treated", "control"))

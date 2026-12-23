@@ -68,8 +68,9 @@ NULL
         solventBlank = sum(masks$solventBlank),
         dilutionQC = sum(masks$dil)
     )
-    if (!identical(unname(as.integer(qcVal$roleCounts)),
-                   unname(as.integer(curRoles)))) {
+    if (!identical(
+        unname(as.integer(qcVal$roleCounts)), unname(as.integer(curRoles))
+    )) {
         return(TRUE)
     }
     if (!is.null(qcSamples) && !is.null(qcVal$qcSamples)) {
@@ -260,7 +261,8 @@ NULL
     localRmd <- file.path(workDir, "qc-report.Rmd")
     file.copy(tplPath, localRmd, overwrite = TRUE)
 
-    rmarkdown::render(
+    ## render() adds ".html" to a name without an extension.
+    outPath <- rmarkdown::render(
         input = localRmd,
         output_file = basename(outAbs),
         output_dir = dirname(outAbs),
@@ -273,7 +275,7 @@ NULL
         envir = new.env(parent = globalenv()),
         quiet = isTRUE(quiet)
     )
-    normalizePath(outAbs, mustWork = TRUE)
+    normalizePath(outPath, mustWork = TRUE)
 }
 
 #' Assemble or render an mQACC quality-control report

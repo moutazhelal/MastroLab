@@ -503,27 +503,51 @@ NULL
     )
 }
 
+## The candidate's worker on some of the active samples (`cols`, positions
+## among them), fitted on `fitCols`.
+.runCandidateOnColumns <- function(
+    cand, x, worker, layerName, actFeat, actSamp, cols, fitCols, sampleCtx
+) {
+    mask <- rep(FALSE, ncol(x))
+    mask[which(actSamp)[cols]] <- TRUE
+    perSample <- c(
+        "injectionOrder", "batchVec", "groupVec", "sampleRoles", "studyMask"
+    )
+    for (nm in intersect(perSample, names(sampleCtx))) {
+        sampleCtx[[nm]] <- sampleCtx[[nm]][cols]
+    }
+    .runCandidateOnActive(
+        x, cand$spec, worker, layerName, actFeat, mask,
+        match(fitCols, cols), cand$args, sampleCtx
+    )
+}
+
+## Samples a held-out fold has to run on. `"linear"`, `"loess"` and `"tGAM"`
+## correct every batch from its own QCs only, so the batch of the held-out QC
+## is enough. A batch with too few QCs left goes through a run over all
+## samples, in which it is left uncorrected and reported.
+.holdoutFoldColumns <- function(cand, fitCols, leftCol, batchVec) {
+    allCols <- seq_along(batchVec)
+    perBatch <- identical(cand$spec$step, "drift") &&
+        cand$spec$id %in% c("linear", "loess", "tGAM")
+    if (!perBatch) {
+        return(allCols)
+    }
+    ownBatch <- which(batchVec == batchVec[leftCol])
+    needed <- max(.driftMinFitPerBatch[[cand$spec$id]], cand$args$minFit)
+    if (length(intersect(fitCols, ownBatch)) < needed) allCols else ownBatch
+}
+
 ## Held-out prediction of one QC by an all-sample batch method: the model is
 ## refitted on every active sample except the held-out QC.
 .holdoutAllSampleColumn <- function(
     cand, x, wInfo, layerRow, actFeat, actSamp, sampleCtx, rawSub, isSub,
     leftCol
 ) {
-    actIdx <- which(actSamp)
-    pick <- function(vec, cols) if (is.null(vec)) NULL else vec[cols]
     runSliceFn <- function(trCols) {
-        subSampMask <- rep(FALSE, ncol(x))
-        subSampMask[actIdx[trCols]] <- TRUE
-        subCtx <- list(
-            injectionOrder = pick(sampleCtx$injectionOrder, trCols),
-            batchVec = sampleCtx$batchVec[trCols],
-            groupVec = pick(sampleCtx$groupVec, trCols),
-            sampleRoles = sampleCtx$sampleRoles[trCols],
-            studyMask = pick(sampleCtx$studyMask, trCols)
-        )
-        .runCandidateOnActive(
-            x, cand$spec, wInfo$worker, layerRow$name, actFeat, subSampMask,
-            seq_along(trCols), cand$args, subCtx
+        .runCandidateOnColumns(
+            cand, x, wInfo$worker, layerRow$name, actFeat, actSamp,
+            trCols, trCols, sampleCtx
         )
     }
     rd <- SummarizedExperiment::rowData(x)
@@ -593,23 +617,29 @@ NULL
             val = foldRaw[, leftCol], lin = lin, starved = character()
         ))
     }
-    hoRes <- .runCandidateOnActive(
-        foldX, spec, wInfo$worker, foldLay, actFeat, actSamp,
-        setdiff(qcPos, leftCol), cand$args, sampleCtx
-    )
+    batchVec <- sampleCtx$batchVec
+    fitCols <- setdiff(qcPos, leftCol)
+    cols <- .holdoutFoldColumns(cand, fitCols, leftCol, batchVec)
+    hoVals <- .runCandidateOnColumns(
+        cand, foldX, wInfo$worker, foldLay, actFeat, actSamp, cols,
+        intersect(fitCols, cols), sampleCtx
+    )$values
+    val <- hoVals[, match(leftCol, cols), drop = FALSE]
     lin <- if (!is.null(foldTarget)) {
         fOutScale <- .resolveCandidateWorker(
             spec, foldTarget$layerRow$scale, foldTarget$scaleSpec
         )$outScale
-        as.numeric(.toLinearMatrix(
-            hoRes$values[, leftCol, drop = FALSE], fOutScale
-        ))
+        as.numeric(.toLinearMatrix(val, fOutScale))
     }
-    leftBatch <- sampleCtx$batchVec[leftCol]
-    hoChanged <- .batchesChanged(hoRes$values, foldRaw, sampleCtx$batchVec)
+    leftBatch <- batchVec[leftCol]
+    own <- which(batchVec[cols] == leftBatch)
+    hoChanged <- .batchesChanged(
+        hoVals[, own, drop = FALSE], foldRaw[, cols[own], drop = FALSE],
+        batchVec[cols[own]]
+    )
     wasStarved <- isTRUE(fullChanged[[leftBatch]]) && !hoChanged[[leftBatch]]
     starved <- if (wasStarved) leftBatch else character()
-    list(val = hoRes$values[, leftCol], lin = lin, starved = starved)
+    list(val = val[, 1L], lin = lin, starved = starved)
 }
 
 ## Corrects each evaluated QC with a model fitted without it. Also returns
@@ -682,7 +712,7 @@ NULL
         NA_real_
     }
     rle <- .sampleRLESummary(
-        fullLog2, cId, sampleCtx$sampleRoles, sampleCtx$injectionOrder
+        fullLog2, cId, sampleCtx$sampleRoles, .contextPositions(sampleCtx)
     )
     bR2 <- .computeMultiPCBatchR2(fullLog2, sampleCtx$batchVec)
     if (!hasHoldout || is.null(ro$hoQCValues)) {
@@ -1362,8 +1392,15 @@ NULL
 
 .nonBlankActivePos <- function(x, actSamp) {
     roles <- .sampleRoles(x)[actSamp]
-    pos <- which(!roles %in% c("processBlank", "solventBlank"))
-    if (length(pos) == 0L) seq_len(sum(actSamp)) else pos
+    nonBlank <- which(!roles %in% c("processBlank", "solventBlank"))
+    pos <- which(!roles %in% c("processBlank", "solventBlank", "dilutionQC"))
+    if (length(pos) > 0L) {
+        pos
+    } else if (length(nonBlank) > 0L) {
+        nonBlank
+    } else {
+        seq_len(sum(actSamp))
+    }
 }
 
 .collectCandFactorCols <- function(candSpecs) {
@@ -1448,7 +1485,8 @@ NULL
 
     .scoreNormOutputs(
         candSpecs, rawOuts, rawLog2, studyPos, qcPos, dilPos,
-        sampleCtx, mfLog2, measuredFactor, symProf, nBoot, margin
+        sampleCtx, mfLog2, measuredFactor, symProf, nBoot, margin,
+        ionModes = ionModes
     )
 }
 
@@ -1504,7 +1542,7 @@ NULL
         dilErr = dilErr,
         estFac = estFac,
         rle = .sampleRLESummary(
-            nLog2, cId, sampleCtx$sampleRoles, sampleCtx$injectionOrder
+            nLog2, cId, sampleCtx$sampleRoles, .contextPositions(sampleCtx)
         ),
         rsdCurve = if (length(qVec) > 0L) sort(qVec[is.finite(qVec)]) else NULL
     )
@@ -1737,13 +1775,16 @@ NULL
 
 .scoreNormOutputs <- function(
     candSpecs, rawOuts, rawLog2, studyPos, qcPos, dilPos,
-    sampleCtx, mfLog2, measuredFactor, symProf, nBoot, margin
+    sampleCtx, mfLog2, measuredFactor, symProf, nBoot, margin,
+    ionModes = NULL
 ) {
     meta <- .candidateMetaVectors(candSpecs)
     studyIds <- colnames(rawLog2)[studyPos]
     selfRef <- vapply(candSpecs, function(cs) {
         .usesBenchmarkFactor(
-            cs$spec$id, cs$args$factorColumn, measuredFactor
+            cs$spec$id, cs$args$factorColumn, measuredFactor,
+            factorFeature = cs$args$factorFeature,
+            alreadyApplied = isTRUE(cs$args$alreadyApplied)
         )
     }, logical(1))
     elig <- stats::setNames(
@@ -1843,9 +1884,21 @@ NULL
     }
     extraCols$reason <- .candidateNotes(candSpecs, rawOuts, selfRef = selfRef)
     tbl <- cbind(baseDf, extraCols)
+    studyGrpById <- if (is.null(sampleCtx$groupVec)) {
+        NULL
+    } else {
+        stats::setNames(
+            as.character(sampleCtx$groupVec[studyPos]),
+            colnames(rawLog2)[studyPos]
+        )
+    }
     .buildNormResultList(
         rule, mfLog2, nBoot, tbl, measuredFactor, symProf, disag, perCand,
-        meta, covInfo = covInfo
+        meta, covInfo = covInfo,
+        symGroup = .assessSymmetryByGroup(
+            symProf, rawLog2, ionModes, sampleCtx, colnames(rawLog2), studyPos
+        ),
+        studyGroups = studyGrpById
     )
 }
 
@@ -1853,8 +1906,14 @@ NULL
 ## composite multi-column factor): scored on its own reference, it has no valid
 ## score for the interval rule. The one test for both normalization and joint
 ## checks.
-.usesBenchmarkFactor <- function(method, factorColumn, measuredFactor) {
+.usesBenchmarkFactor <- function(
+    method, factorColumn, measuredFactor,
+    factorFeature = NULL, alreadyApplied = FALSE
+) {
     if (is.null(measuredFactor) || !identical(method, "measuredFactor")) {
+        return(FALSE)
+    }
+    if (!is.null(factorFeature) || isTRUE(alreadyApplied)) {
         return(FALSE)
     }
     is.null(factorColumn) ||
@@ -1863,7 +1922,8 @@ NULL
 
 .buildNormResultList <- function(
     rule, mfLog2, nBoot, tbl, measuredFactor, symProf, disag, perCand, meta,
-    covInfo = NULL
+    covInfo = NULL, symGroup = list(result = NULL, summaryText = ""),
+    studyGroups = NULL
 ) {
     rleList <- Filter(Negate(is.null), lapply(perCand, `[[`, "rle"))
     rsdList <- Filter(
@@ -1902,12 +1962,13 @@ NULL
         marginAbs = rule$marginAbs,
         nResamples = if (!is.null(mfLog2)) as.integer(nBoot) else 0L
     ), .agreementFields(rule), .tieBreakFields(rule), list(
-        summary = rule$summary,
+        summary = paste0(rule$summary, symGroup$summaryText),
         table = tbl,
         diagnostics = c(
             list(
                 measuredFactor = measuredFactor,
                 symmetry = symProf,
+                symmetryByGroup = symGroup$result,
                 methodDisagreement = disag
             ),
             if (!is.null(rule$nValidBoot)) {
@@ -1934,11 +1995,166 @@ NULL
                 expectedUpper = as.numeric(symProf$expectedUpper),
                 outside = as.logical(symProf$outside),
                 ionMode = as.character(symProf$ionMode),
+                group = if (!is.null(studyGroups)) {
+                    unname(as.character(studyGroups[names(
+                        symProf$symmetryFactor
+                    )]))
+                } else {
+                    rep(NA_character_, length(symProf$symmetryFactor))
+                },
                 stringsAsFactors = FALSE
             ),
             disagreementData = disagDf
         )
     ))
+}
+
+## Picks the strongest mode-level `.symmetryByGroup()` result for top-level
+## reporting when an object carries multiple ion modes.
+.pickStrongestSymmetryMode <- function(modeRes) {
+    nms <- names(modeRes)
+    isStrong <- vapply(modeRes, function(r) isTRUE(r$strong), logical(1))
+    isComp <- vapply(modeRes, function(r) isTRUE(r$computed), logical(1))
+    pool <- if (any(isStrong)) {
+        nms[isStrong]
+    } else if (any(isComp)) {
+        nms[isComp]
+    } else {
+        nms[1L]
+    }
+    etas <- vapply(modeRes[pool], function(r) {
+        if (isTRUE(r$computed) && is.finite(r$etaSquared)) r$etaSquared else -1
+    }, numeric(1))
+    pool[which.max(etas)]
+}
+
+## Runs `.detectBimodalGroupShift()` per ion mode (when multiple modes exist)
+## or once across all active features, returning the strongest mode result.
+.assessBimodalByMode <- function(rawLog2, ionModes, studyPos, groupVec) {
+    studyMat <- rawLog2[, studyPos, drop = FALSE]
+    modes <- if (!is.null(ionModes) && length(ionModes) == nrow(rawLog2)) {
+        unique(as.character(ionModes))
+    } else {
+        character()
+    }
+    if (length(modes) <= 1L) {
+        bim <- .detectBimodalGroupShift(studyMat, groupVec)
+        bim$mode <- if (length(modes) == 1L) modes[1L] else ""
+        return(bim)
+    }
+    byM <- stats::setNames(lapply(modes, function(m) {
+        keep <- as.character(ionModes) == m
+        .detectBimodalGroupShift(studyMat[keep, , drop = FALSE], groupVec)
+    }), modes)
+    det <- vapply(byM, function(b) isTRUE(b$detected), logical(1))
+    comp <- vapply(byM, function(b) isTRUE(b$computed), logical(1))
+    pool <- if (any(det)) {
+        modes[det]
+    } else if (any(comp)) {
+        modes[comp]
+    } else {
+        modes[1L]
+    }
+    gaps <- vapply(byM[pool], function(b) {
+        if (isTRUE(b$computed) && is.finite(b$peakGapLog2)) {
+            b$peakGapLog2
+        } else {
+            -1
+        }
+    }, numeric(1))
+    bestName <- pool[which.max(gaps)]
+    out <- byM[[bestName]]
+    out$detected <- any(det)
+    out$mode <- bestName
+    out$byMode <- byM
+    out
+}
+
+.symmetryModeSuffix <- function(mode) {
+    if (length(mode) == 1L && nzchar(mode)) sprintf(" (%s mode)", mode) else ""
+}
+
+.symmetryByGroupSummaryText <- function(res, bim, groupColName) {
+    if (isTRUE(res$strong)) {
+        modeTxt <- .symmetryModeSuffix(res$mode)
+        return(paste(
+            "", .symmetryByGroupHeadline(res, groupColName, modeTxt),
+            "One-sided change in a group can bias factors that assume",
+            "balanced change; this label-using diagnostic does not enter",
+            "the ranking."
+        ))
+    }
+    if (isTRUE(bim$detected)) {
+        bModeTxt <- .symmetryModeSuffix(bim$mode)
+        return(paste(
+            "", .bimodalShiftHeadline(bim, groupColName, bModeTxt),
+            "A large part of the features shifting together can bias factors",
+            "that assume balanced change while leaving sample symmetry factors",
+            "near 1.0; this label-using diagnostic does not enter the ranking."
+        ))
+    }
+    if (isTRUE(res$computed) && isTRUE(res$underpowered)) {
+        return(sprintf(
+            paste(
+                " Group-symmetry check on `%s` is underpowered for these",
+                "group sizes (minimum achievable Kruskal-Wallis p = %.2g >=",
+                "0.01), so silence does not confirm balanced change."
+            ),
+            groupColName, res$minAchievableP
+        ))
+    }
+    ""
+}
+
+.runSymmetryByGroupModes <- function(symProf, byId) {
+    if (is.null(symProf$byMode) || length(symProf$byMode) <= 1L) {
+        sf <- symProf$symmetryFactor
+        grp <- if (is.null(byId)) NULL else unname(byId[names(sf)])
+        res <- .symmetryByGroup(sf, grp)
+        res$mode <- ""
+        return(res)
+    }
+    modeRes <- lapply(symProf$byMode, function(mSym) {
+        grpM <- if (is.null(byId)) NULL else unname(byId[names(mSym$sf)])
+        .symmetryByGroup(mSym$sf, grpM)
+    })
+    bestName <- .pickStrongestSymmetryMode(modeRes)
+    res <- modeRes[[bestName]]
+    res$strong <- any(vapply(
+        modeRes, function(r) isTRUE(r$strong), logical(1)
+    ))
+    res$mode <- bestName
+    res$byMode <- modeRes
+    res
+}
+
+## The symmetry factors of the study samples against the study groups
+## (`.symmetryByGroup()`), for the normalization assessment. In multi-mode
+## objects the check runs separately per ion mode (matching `normalizeSamples`)
+## so a shift in one mode is not masked by another. Also runs the
+## dilution-invariant bimodal group-shift check. Both diagnostics read group
+## labels and take no part in ranking.
+.assessSymmetryByGroup <- function(
+    symProf, rawLog2, ionModes, sampleCtx, sampleIds, studyPos
+) {
+    byId <- if (is.null(sampleCtx$groupVec)) {
+        NULL
+    } else {
+        stats::setNames(
+            as.character(sampleCtx$groupVec[studyPos]), sampleIds[studyPos]
+        )
+    }
+    res <- .runSymmetryByGroupModes(symProf, byId)
+    res$groupColumn <- sampleCtx$groupColName
+    grpStudy <- if (is.null(sampleCtx$groupVec)) {
+        NULL
+    } else {
+        as.character(sampleCtx$groupVec[studyPos])
+    }
+    bim <- .assessBimodalByMode(rawLog2, ionModes, studyPos, grpStudy)
+    res$bimodalShift <- bim
+    txt <- .symmetryByGroupSummaryText(res, bim, sampleCtx$groupColName)
+    list(result = res, summaryText = txt)
 }
 
 .assessTransformStep <- function(
@@ -2438,7 +2654,9 @@ NULL
     } else if (hasMasks) {
         .applySelectionRule(
             primScores, bootScores, meta$complexity, meta$grades, elig,
-            baselineId = .simplestScoredImputer(meta, primScores, elig),
+            baselineId = .simplestScoredImputer(
+                meta, primScores, elig, wMNAR = mechanism$wMNAR
+            ),
             margin = margin, unitLabel = "log2 RMSE", baselineIsNone = FALSE
         )
     } else {
@@ -2470,7 +2688,8 @@ NULL
         .notCheckedOnHalves(rule, max(1L, as.integer(nBoot)), fmt)
     } else {
         h <- .imputationHalves(
-            perMask, meta, elig, as.integer(nBoot), seed, margin
+            perMask, meta, elig, as.integer(nBoot), seed, margin,
+            wMNAR = mechanism$wMNAR
         )
         .agreeOnHalves(
             rule, h$halves, h$nResamples, fmt, nMasks = h$nMasks
@@ -2486,7 +2705,9 @@ NULL
 ## reference (`.simplestScoredImputer()`) and its own resamples of its masks,
 ## half of `nB` each, drawn under the seeds derived from `seed` for
 ## "repeat:6" and "repeat:7".
-.imputationHalves <- function(perMask, meta, elig, nB, seed, margin) {
+.imputationHalves <- function(
+    perMask, meta, elig, nB, seed, margin, wMNAR = 0
+) {
     maskCols <- .resampleHalves(ncol(perMask))
     resN <- lengths(.resampleHalves(nB))
     halfSeed <- list(
@@ -2502,7 +2723,10 @@ NULL
         ))
         .applySelectionRule(
             prim, .resampleMaskMeans(pm, idx), meta$complexity, meta$grades,
-            elig, baselineId = .simplestScoredImputer(meta, prim, elig),
+            elig,
+            baselineId = .simplestScoredImputer(
+                meta, prim, elig, wMNAR = wMNAR
+            ),
             margin = margin, unitLabel = "log2 RMSE", baselineIsNone = FALSE
         )
     })
@@ -2513,16 +2737,22 @@ NULL
 ## the margin is measured over the simplest method): the scored candidate of
 ## the lowest complexity tier that may itself be suggested, so not the
 ## baseline-only `"zero"`. Ties within a tier break by evidence grade, then
-## simple-imputer order (`"min"`, `"halfMin"`, `"median"`, `"mean"`), then
-## alphabetically.
-.simplestScoredImputer <- function(meta, primScores, elig) {
+## simple-imputer order (`"median"`, `"mean"`, `"min"`, `"halfMin"` when
+## `wMNAR == 0`, and `"min"`, `"halfMin"`, `"median"`, `"mean"` when
+## `wMNAR > 0`), then alphabetically.
+.simplestScoredImputer <- function(meta, primScores, elig, wMNAR = 0) {
     ids <- meta$ids[elig & is.finite(primScores)]
     if (length(ids) == 0L) {
         return(NULL)
     }
-    pref <- match(meta$methods[match(ids, meta$ids)], c(
-        "min", "halfMin", "median", "mean"
-    ))
+    hasMnarWeight <- is.numeric(wMNAR) && length(wMNAR) == 1L &&
+        is.finite(wMNAR) && wMNAR > 0
+    prefOrder <- if (hasMnarWeight) {
+        c("min", "halfMin", "median", "mean")
+    } else {
+        c("median", "mean", "min", "halfMin")
+    }
+    pref <- match(meta$methods[match(ids, meta$ids)], prefOrder)
     ids[order(
         meta$complexity[ids], .gradeOrderValue(meta$grades[ids]),
         pref, ids, na.last = TRUE
@@ -3324,7 +3554,10 @@ assessStep <- function(
     conclude = TRUE, loessTracker = NULL, warnUnknownStudyCurve = TRUE,
     driftPrefix = NULL, verbose = FALSE
 ) {
-    scaleSpec <- .layerScaleSpec(x, layerRow$name)
+    scaleSpec <- .layerScaleSpec(
+        x, layerRow$name,
+        preserveNormalization = !identical(step, "imputation")
+    )
     attr(layerRow, "scaleSpec") <- scaleSpec
     out <- .runStepAssessment(
         step, candSpecs, x, layerRow, group, batch, qcSamples,
@@ -3377,7 +3610,9 @@ assessStep <- function(
         lRow <- .pickTargetLayerRow(curX, tbl, curLay, FALSE)
         list(
             x = curX, layerRow = lRow,
-            scaleSpec = .layerScaleSpec(curX, curLay)
+            scaleSpec = .layerScaleSpec(
+                curX, curLay, preserveNormalization = TRUE
+            )
         )
     }
     leftNames <- colnames(baseX)[actIdx[evalQCs]]
@@ -3810,7 +4045,30 @@ assessBatch <- function(
 #' 50% coverage of valid measured-factor samples (recorded in
 #' `diagnostics$measuredFactorCoverage` as `commonCoverageFrac`,
 #' `nCommonSamples`, and `nBenchmarkSamples`). Always reports per-sample
-#' `symmetryFactor` and cross-method factor disagreement (%).
+#' `symmetryFactor` and cross-method factor disagreement (%). The diagnostic
+#' `qcRSD` column is computed in-sample on pooled QCs (not cross-fitted for
+#' QC-fitted normalizers) and never ranks candidates; use `assessPipelines()`
+#' for held-out QC cross-fitting across preprocessing stages.
+#'
+#' When the group column (`group`, by default `"group"`) is present, the
+#' symmetry factors of the study samples are also compared between the study
+#' groups, and the comparison is stored in `diagnostics$symmetryByGroup`:
+#' the median symmetry factor of each group (`groups`), the Kruskal-Wallis
+#' test on the log symmetry factors (`statistic`, `pValue`) and the rank eta
+#' squared (`etaSquared`, the share of the rank variance that lies between
+#' the groups). A change that runs mostly in one direction in one group
+#' places that group's symmetry factors on one side of the other group's,
+#' whereas a difference in dilution between the groups leaves them alike.
+#' `strong` is `TRUE` when `pValue < 0.01` and `etaSquared >= 0.14`, and the
+#' summary then says so; `normalizeSamples()` gives a warning under the same
+#' rule. Groups with fewer than 3 usable samples are left out, and when
+#' fewer than two groups remain, or there is no group column, `computed` is
+#' `FALSE` and `reason` says why. The element `bimodalShift` holds a second
+#' check, described in `normalizeSamples()`: its `detected` is `TRUE` when the
+#' median differences of the features between two groups split into two separate
+#' modes. This diagnostic reads the group labels
+#' (`usesLabels` is `TRUE`): it is shown and takes no part in the ranking or
+#' in `suggested()`.
 #'
 #' With a `measuredFactor`, a method is named only when the two halves of
 #' the resamples and all of them name the same one, and `"none"` is not named
@@ -3903,8 +4161,8 @@ assessNormalization <- function(
 #' `results(x, name)$diagnostics$numbersOnly` is `TRUE`. `goal` selects which
 #' candidates are compatible with fold changes. Under
 #' `goal = "foldChange"` (default), transforms that drop log fold-change
-#' units (`rankINT`, `boxCox`, `yeoJohnson`) are named in the summary. In the
-#' table they are marked `suggestable` `FALSE` with the reason.
+#' units (`rankINT`, `boxCox`, `yeoJohnson`, `clr`, `alr`) are named in the
+#' summary. In the table they are marked `suggestable` `FALSE` with the reason.
 #'
 #' @inheritParams assessStep
 #' @param candidates Optional character vector of transformation method IDs or

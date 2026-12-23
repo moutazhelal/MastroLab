@@ -10,7 +10,7 @@ Use on linear urinary or GC-MS profiles (covering TUPA/TDPA) where erratic xenob
 
 ## How it works
 
-Selects features detected in `>= minDetection` (0.90) of all samples being normalized, sums their linear intensities per sample, and divides by relative sum factors (Warrack et al. 2009).
+Selects features detected in `>= minDetection` (0.90) of the active non-blank, non-dilution samples, sums their linear intensities per sample, and divides by relative sum factors (Warrack et al. 2009).
 
 ## Assumptions
 

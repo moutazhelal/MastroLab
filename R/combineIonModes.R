@@ -1158,8 +1158,9 @@ NULL
     stats::setNames(list(mat), outName)
 }
 
-.maybeSliceIS <- function(isExp, layNm, shared, modeFallback, label, verbose,
-                          rawNm) {
+.maybeSliceIS <- function(
+    isExp, layNm, shared, modeFallback, label, verbose, rawNm
+) {
     if (is.null(isExp)) {
         return(NULL)
     }

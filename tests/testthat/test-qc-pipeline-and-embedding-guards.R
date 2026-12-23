@@ -363,14 +363,19 @@ test_that("batch, totalSum, mdfc, and eigenMS advice works literally", {
         )
     }
 
-    ## totalSum refusal when no feature is complete across all samples:
-    ## printed filterSamples(...) + totalSum and printed normalizeSamples(...)
-    ## calls both run directly on `exHole`, with no `exclude = ...`.
+    ## totalSum refusal when no feature is complete across active non-blank,
+    ## non-dilution samples: printed filterSamples(...) + totalSum and printed
+    ## normalizeSamples(...) calls both run directly on `exHole`, with no
+    ## `exclude = ...`.
     exHole <- ex
     matH <- SummarizedExperiment::assay(exHole, "raw")
-    diagIdx <- seq_len(min(nrow(matH), ncol(matH)))
-    matH[cbind(diagIdx, diagIdx)] <- NA_real_
-    matH[seq.int(length(diagIdx) + 1L, nrow(matH)), 1L] <- NA_real_
+    actCols <- which(
+        SummarizedExperiment::colData(exHole)$sampleType %in%
+            c("study", "pooledQC")
+    )
+    diagIdx <- seq_len(min(nrow(matH), length(actCols)))
+    matH[cbind(diagIdx, actCols[diagIdx])] <- NA_real_
+    matH[seq.int(length(diagIdx) + 1L, nrow(matH)), actCols[1L]] <- NA_real_
     SummarizedExperiment::assay(exHole, "raw") <- matH
     errTs <- expect_error(
         normalizeSamples(exHole, "totalSum", verbose = FALSE),

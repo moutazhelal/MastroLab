@@ -297,11 +297,11 @@ NULL
 .buildRankedRuleResult <- function(
     scores, nms, bestIdx, topIds, inTop, eligible, scored, cis,
     complexity, baselineId, margin, marginAbs, unitLabel, baselineIsNone,
-    conclude, checkCannotTell
+    conclude, checkCannotTell, cannotTellBaseline = baselineIsNone
 ) {
     ct <- if (isTRUE(checkCannotTell)) {
         .cannotTellBaselineGain(
-            scores, bestIdx, topIds, baselineId, baselineIsNone
+            scores, bestIdx, topIds, baselineId, cannotTellBaseline
         )
     } else {
         list(triggered = FALSE, relGain = NA_real_)
@@ -358,7 +358,8 @@ NULL
     unitLabel = "",
     baselineIsNone = TRUE,
     conclude = TRUE,
-    checkCannotTell = TRUE
+    checkCannotTell = TRUE,
+    cannotTellBaseline = baselineIsNone
 ) {
     nms <- names(scores)
     scored <- is.finite(scores)
@@ -405,7 +406,7 @@ NULL
     .buildRankedRuleResult(
         scores, nms, bestIdx, topIds, inTop, eligible, scored, cis,
         complexity, baselineId, margin, marginAbs, unitLabel, baselineIsNone,
-        conclude, checkCannotTell
+        conclude, checkCannotTell, cannotTellBaseline = cannotTellBaseline
     )
 }
 

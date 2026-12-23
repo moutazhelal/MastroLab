@@ -209,7 +209,7 @@ test_that("failed-pipeline denominator applies in featureSummary and 5 plots", {
     }
     expect_match(
         gsub("\\s+", " ", plotSubtitleOf(okPlots$volcano)),
-        "^4 pipelines \\([0-9.]+ effective\\)",
+        "^4 pipelines \\(median rank correlation [0-9.]+\\)",
         perl = TRUE
     )
     expect_match(
@@ -814,4 +814,79 @@ test_that("0-residual-df residualInteraction is NA", {
             "NA (0 residual df)"
         )
     }
+})
+
+test_that("pipeline agreement is the median over pairs of stored matrices", {
+    ## Known answer: off-diagonal values 0.9, 0.5, 0.7 have median 0.7.
+    rMat <- matrix(
+        c(1, 0.9, 0.5, 0.9, 1, 0.7, 0.5, 0.7, 1), nrow = 3L,
+        dimnames = list(paste0("P", 1:3), paste0("P", 1:3))
+    )
+    jMat <- matrix(
+        c(1, 0.2, 0.4, 0.2, 1, 0.6, 0.4, 0.6, 1), nrow = 3L,
+        dimnames = dimnames(rMat)
+    )
+    agr <- MastroLab:::.pipelineAgreement(rMat, jMat)
+    expect_equal(agr$medianRankCor, 0.7)
+    expect_equal(agr$medianJaccard, 0.4)
+    ## One pipeline, or no stored matrix: not defined.
+    one <- MastroLab:::.pipelineAgreement(matrix(1, 1L, 1L), NULL)
+    expect_true(is.na(one$medianRankCor))
+    expect_true(is.na(one$medianJaccard))
+    expect_identical(
+        MastroLab:::.rankAgreementText(list(rankCorMatrix = NULL)), ""
+    )
+})
+
+test_that("sentence, print and subtitles report the agreement of pipelines", {
+    ex <- filterFeatures(
+        qcMetrics(exampleData(), verbose = FALSE), verbose = FALSE
+    )
+    x <- suppressWarnings(assessRobustness(
+        ex, group = "group", contrast = c("treated", "control"),
+        normalization = c("pqn", "mdfc"), transformation = c("log", "glog"),
+        verbose = FALSE
+    ))
+    rob <- results(x, "robustness")
+    medR <- stats::median(rob$rankCorMatrix[upper.tri(rob$rankCorMatrix)])
+    expect_match(
+        rob$sentence,
+        sprintf(
+            "median pairwise rank correlation of their statistics = %.2f",
+            medR
+        ),
+        fixed = TRUE
+    )
+    expect_match(
+        rob$sentence, "not replication in other samples", fixed = TRUE
+    )
+    expect_no_match(rob$sentence, "K_eff", fixed = TRUE)
+    out <- paste(utils::capture.output(print(rob)), collapse = "\n")
+    expect_match(out, "Agreement between pipelines", fixed = TRUE)
+    expect_match(out, "Jaccard of significant sets", fixed = TRUE)
+    expect_no_match(out, "K_eff", fixed = TRUE)
+    for (p in list(plotRobustnessVolcano(x), plotPipelineOverlap(x))) {
+        subTxt <- gsub("\\s+", " ", plotSubtitleOf(p))
+        expect_match(subTxt, "median rank correlation", fixed = TRUE)
+        expect_no_match(subTxt, "effective", fixed = TRUE)
+    }
+    ## The stored effective count lies between 1 and the number of pipelines.
+    expect_gte(rob$kEffective, 1)
+    expect_lte(rob$kEffective, length(rob$okPipelines))
+})
+
+test_that("assessRobustness() says how the covariates entered the model", {
+    skipIfFastTests()
+    ex <- exampleData()
+    ex$plate <- rep(1:3, length.out = ncol(ex))
+    run <- function(covariates, verbose = TRUE) {
+        testthat::capture_messages(suppressWarnings(assessRobustness(
+            ex, contrast = c("treated", "control"), covariates = covariates,
+            normalization = c("pqn", "mdfc"), transformation = "log",
+            verbose = verbose
+        )))
+    }
+    line <- "Covariates in the model: `batch` (2 categories), `plate` (linear"
+    expect_match(run(c("batch", "plate")), line, fixed = TRUE, all = FALSE)
+    expect_length(run(c("batch", "plate"), verbose = FALSE), 0L)
 })

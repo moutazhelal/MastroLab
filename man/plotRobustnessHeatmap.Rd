@@ -167,6 +167,7 @@ ex <- qcMetrics(exampleData(), verbose = FALSE)
 ex <- filterFeatures(ex, verbose = FALSE)
 ex <- assessRobustness(
     ex, group = "group", contrast = c("treated", "control"),
+    covariates = "batch",
     normalization = c("pqn", "median"),
     transformation = c("log", "cubeRoot"),
     verbose = FALSE

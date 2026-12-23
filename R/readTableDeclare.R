@@ -26,20 +26,20 @@ NULL
     .mastroAbort(c(
         "{.arg samplesIn} is required: it says how the table is laid out.",
         "i" = "{.code samplesIn = \"columns\"}: one row per metabolite, one
-               column per sample.",
+            column per sample.",
         "i" = "{.code samplesIn = \"rows\"}: one row per sample, one column
-               per metabolite.",
+            per metabolite.",
         "i" = "{.code samplesIn = \"long\"}: one row per value (metabolite,
-               sample, value)."
+            sample, value)."
     ))
 }
 
 .abortNoSteps <- function() {
     .mastroAbort(c(
         "State whether the values are raw: {.code steps = character()} for
-         raw values, or name the processing already applied.",
+        raw values, or name the processing already applied.",
         "i" = "For example {.code steps = \"normalized\"} for values that were
-               normalized before export. {.fn readTable} assumes nothing."
+            normalized before export. {.fn readTable} assumes nothing."
     ))
 }
 
@@ -64,14 +64,14 @@ NULL
     if (length(wrong) > 0L) {
         .mastroAbort(c(
             "{.arg {wrong}} do{?es/} not belong to
-             {.code samplesIn = \"{a$samplesIn}\"}.",
+            {.code samplesIn = \"{a$samplesIn}\"}.",
             "i" = "{.code \"columns\"}: {.arg featureId}, {.arg annotation},
-                   {.arg values}, {.arg drop}, {.arg sampleIdRow},
-                   {.arg sampleInfoRows}.",
+                {.arg values}, {.arg drop}, {.arg sampleIdRow},
+                {.arg sampleInfoRows}.",
             "i" = "{.code \"rows\"}: {.arg sampleId}, {.arg sampleInfo},
-                   {.arg values}, {.arg drop}.",
+                {.arg values}, {.arg drop}.",
             "i" = "{.code \"long\"}: {.arg long}, {.arg annotation},
-                   {.arg sampleInfo}, {.arg drop}."
+                {.arg sampleInfo}, {.arg drop}."
         ))
     }
 }
@@ -85,9 +85,9 @@ NULL
     if (a$samplesIn != "columns" && a$headerRows != 1L) {
         .mastroAbort(c(
             "{.code samplesIn = \"{a$samplesIn}\"} takes exactly one header row;
-             {.arg headerRows} is {a$headerRows}.",
+            {.arg headerRows} is {a$headerRows}.",
             "i" = "Leave {.arg headerRows} out, and use {.arg range} to start
-                   the table at its one header row."
+                the table at its one header row."
         ))
     }
 }
@@ -108,11 +108,11 @@ NULL
     if (a$samplesIn == "long" && !.isLongDeclaration(a$long)) {
         .mastroAbort(c(
             "{.arg long} must name the three columns of a long table: the
-             metabolite, the sample and the value.",
+            metabolite, the sample and the value.",
             .longSeveral(a$long),
             "i" = "For example {.code long = c(feature = \"Compound\", sample =
-                   \"Sample\", value = \"Area\")}; a column may also be given
-                   by its position, in a list."
+                \"Sample\", value = \"Area\")}; a column may also be given
+                by its position, in a list."
         ))
     }
 }
@@ -160,17 +160,17 @@ NULL
     if (!.isWholeNumber(idRow) || idRow > a$headerRows) {
         .mastroAbort(
             "{.arg sampleIdRow} must be the number of a header row, from 1 to
-             {a$headerRows}."
+            {a$headerRows}."
         )
     }
     info <- a$sampleInfoRows
     if (!is.null(info) && !.isSampleInfoRows(info, a$headerRows, idRow)) {
         .mastroAbort(c(
             "{.arg sampleInfoRows} must be a named vector of header-row
-             numbers (from 1 to {a$headerRows}), other than the row of the
-             sample IDs ({.arg sampleIdRow} = {idRow}).",
+            numbers (from 1 to {a$headerRows}), other than the row of the
+            sample IDs ({.arg sampleIdRow} = {idRow}).",
             "i" = "Names are the names of the sample information, e.g.
-                   {.code sampleInfoRows = c(group = 1)}; each name once."
+                {.code sampleInfoRows = c(group = 1)}; each name once."
         ))
     }
 }
@@ -213,7 +213,7 @@ NULL
         .mastroAbort(c(
             "{.arg steps} must be a character vector.",
             "i" = "{.code steps = character()} for raw values, or the names
-                   of the processing applied before export."
+                of the processing applied before export."
         ))
     }
     unknown <- unique(setdiff(steps, .tableStepNames))
@@ -225,17 +225,17 @@ NULL
     unread <- vapply(unread, function(flag) {
         sprintf(
             "%s is recorded by %s, but no check reads it, so it is not
-             accepted.", .showText(flag), .stepRecorders(flag)
+            accepted.", .showText(flag), .stepRecorders(flag)
         )
     }, character(1), USE.NAMES = FALSE)
     .mastroAbort(c(
         "{.arg steps} name(s) {(.joinQuoted(unknown))} are not processing
-         states that MastroLab reads.",
+        states that MastroLab reads.",
         "x" = "A name that no check reads would be recorded and never read:
-               the step could be applied a second time without a word.",
+            the step could be applied a second time without a word.",
         stats::setNames(.cliEscape(unread), rep("i", length(unread))),
         "i" = "The names MastroLab reads, with the functions that record
-               them:",
+            them:",
         stats::setNames(.cliEscape(lines), rep(" ", length(lines))),
         "i" = "{.code steps = character()} declares raw values."
     ))
@@ -262,9 +262,9 @@ NULL
 .abortBadDeclaration <- function(argName) {
     .mastroAbort(c(
         "{.arg {argName}} must name columns: a character vector of column
-         names, a numeric vector of positions, or a list mixing both.",
+        names, a numeric vector of positions, or a list mixing both.",
         "i" = "A named element renames its column, e.g. {.code annotation =
-               list(pathway = \"SUPER_PATHWAY\", hmdb = 6)}."
+            list(pathway = \"SUPER_PATHWAY\", hmdb = 6)}."
     ))
 }
 
@@ -272,13 +272,13 @@ NULL
     example <- .namedSeveralExample(argName, name, el)
     .mastroAbort(c(
         "In {.arg {argName}}, the named element {(.showText(name))} holds
-         {(length(el))} columns: a named element names one column (it gives
-         that column its name).",
+        {(length(el))} columns: a named element names one column (it gives
+        that column its name).",
         "i" = if (is.null(example)) {
             "Put the other columns in an unnamed element."
         } else {
             "Put the other columns in an unnamed element, e.g.
-             {.code {example}}."
+            {.code {example}}."
         }
     ))
 }
@@ -471,10 +471,10 @@ NULL
     .mastroAbort(c(
         "Declared column(s) not in the table: {unknown}.",
         "i" = "The columns of the table, by position and built name (the
-               non-empty cells of the header rows, joined by a space):
-               {(.columnListing(tab))}.",
+            non-empty cells of the header rows, joined by a space):
+            {(.columnListing(tab))}.",
         "i" = "Name a column by its built name or by its position, counted
-               from the first column of the table.",
+            from the first column of the table.",
         .headerNote(tab, a)
     ))
 }
@@ -482,9 +482,9 @@ NULL
 .abortConflictingColumns <- function(tab, issue) {
     .mastroAbort(c(
         "{.arg values} names {(.showText(issue$value))}, and two readings
-         of it point to different columns.",
+        of it point to different columns.",
         "x" = "It is the built name of {(.columnLabel(tab, issue$hits[1L]))}
-               and the sample ID of {(.columnLabel(tab, issue$hits[2L]))}.",
+            and the sample ID of {(.columnLabel(tab, issue$hits[2L]))}.",
         "i" = "Declare the column you mean by its position.",
         .rectangleNote(tab)
     ))
@@ -531,7 +531,7 @@ NULL
     .mastroAbort(c(
         "Several columns have a declared name: {shown}.",
         "i" = "Declare such columns by position, and rename them if they are
-               kept, e.g. {.code annotation = list(rtA = 2, rtB = 3)}.",
+            kept, e.g. {.code annotation = list(rtA = 2, rtB = 3)}.",
         .rectangleNote(tab)
     ))
 }
@@ -614,12 +614,12 @@ NULL
         stats::setNames(.cliEscape(lines), rep("x", length(lines))),
         if (length(missingPos) > 20L) {
             c("x" = "... and {length(missingPos) - 20L} more: positions
-                     {(paste(.rowRuns(missingPos[-(1:20)]),
-                     collapse = \", \"))}.")
+                    {(paste(.rowRuns(missingPos[-(1:20)]),
+                    collapse = \", \"))}.")
         },
         "i" = "Declare every column in exactly one of
-               {(.layoutColumnArgs[[a$samplesIn]])}: nothing is taken as
-               values without a declaration.",
+            {(.layoutColumnArgs[[a$samplesIn]])}: nothing is taken as
+            values without a declaration.",
         .valuesHint(a, missingPos),
         .headerNote(tab, a)
     ))
@@ -659,10 +659,10 @@ NULL
         if (!arg %in% decl$arg) {
             .mastroAbort(c(
                 "{.arg {arg}} is required for
-                 {.code samplesIn = \"{a$samplesIn}\"}.",
+                {.code samplesIn = \"{a$samplesIn}\"}.",
                 "i" = "Name the column(s) that identify each
-                       {(if (arg == \"featureId\") \"metabolite\" else
-                       \"sample\")}."
+                    {(if (arg == \"featureId\") \"metabolite\" else
+                    \"sample\")}."
             ))
         }
     }
@@ -688,10 +688,10 @@ NULL
     }
     .mastroAbort(c(
         "Column(s) kept in {where} need a name of their own:
-         {(paste(.columnLabel(tab, d$pos[bad]), collapse = \"; \"))}.",
+        {(paste(.columnLabel(tab, d$pos[bad]), collapse = \"; \"))}.",
         "x" = "Their names are empty or occur more than once.",
         "i" = "Rename them with named elements, e.g. {.code annotation =
-               list(rtFrom = 2, rtTo = 3)}.",
+            list(rtFrom = 2, rtTo = 3)}.",
         if (identical(a$samplesIn, "columns")) .headerNote(tab, a)
     ))
 }

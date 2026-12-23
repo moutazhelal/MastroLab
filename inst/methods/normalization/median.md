@@ -2,7 +2,7 @@
 
 ## In one sentence
 
-Scales each sample by its median intensity computed over nearly complete features (`>= 95%` observed across all samples) so missingness cannot bias factors.
+Scales each sample by its median intensity computed over nearly complete features (`>= 95%` detection across samples) so missingness cannot bias factors.
 
 ## When to use it, and when not
 
@@ -10,12 +10,12 @@ Use as a simple robust alternative to PQN when feature completeness is high. Avo
 
 ## How it works
 
-Median normalization (Craig et al. 2006) restricted to features observed in `>= minDetection` (0.95) of all samples being normalized, not only the reference samples. It computes sample medians `m_j`, rescales `f_j = m_j / median(m_fitOn)`, and divides `X` by `f_j` (subtracts the shift on a log layer). A sample whose median rests on fewer than 5 values is named in a warning.
+Median normalization (Craig et al. 2006) restricted to features observed in `>= minDetection` (0.95) of the active non-blank, non-dilution samples, not only the reference samples. It computes sample medians `m_j`, rescales `f_j = m_j / median(m_fitOn)`, and divides `X` by `f_j` (subtracts the shift on a log layer). A sample whose median rests on fewer than 5 values is named in a warning.
 
 ## Assumptions
 
 - **Core assumption:** Sample median over complete features tracks amount.
-- **Missing values:** features observed in fewer than `minDetection` of all samples are left out of the factor estimate; no imputation is needed.
+- **Missing values:** features observed in fewer than `minDetection` of the active non-blank, non-dilution samples are left out of the factor estimate; no imputation is needed.
 - **Biological group labels:** label-free by default (`usesLabels = FALSE`).
 
 ## What your data need
@@ -33,7 +33,7 @@ Median normalization (Craig et al. 2006) restricted to features observed in `>= 
 
 ## Where it goes in a pipeline
 
-Run before `imputeMissing()` and `scaleFeatures()`. Accepts `"linear"` or `"log"` layers: the linear and zero-offset log forms agree when each median is taken over an odd count of values and differ slightly when an even count averages two middle values on the linear vs log scale (on `exampleData()`, up to 0.0122 log2 for `mdfc` with `reference = "pooledQC"`, 0.0075 for `median`, and 0.0067 for `pqn` with `reference = "pooledQC"`), or at low intensities when a nonzero log offset was used.
+Run before `imputeMissing()` and `scaleFeatures()`. Accepts `"linear"` or `"log"` layers: the linear and zero-offset log forms agree when each median is taken over an odd count of values and differ slightly when an even count averages two middle values on the linear vs log scale (on `exampleData()`, up to 0.0122 log2 for `mdfc` with `reference = "pooledQC"`, 0.0167 for `median`, and 0.0067 for `pqn` with `reference = "pooledQC"`), or at low intensities when a nonzero log offset was used.
 
 ## Internal standards
 

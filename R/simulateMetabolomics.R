@@ -60,8 +60,9 @@ NULL
 ## series. With `qcBrackets`, a pooled QC is the first and the last
 ## injection of every batch: the blank follows the opening QC and the
 ## dilution series comes before the closing QC.
-.batchEndParts <- function(b, includeQCs, includeBlanks,
-                           includeDilutionSeries, qcBrackets) {
+.batchEndParts <- function(
+    b, includeQCs, includeBlanks, includeDilutionSeries, qcBrackets
+) {
     head <- c("blank", "qc")
     tail <- c("qc", "dilution")
     if (isTRUE(qcBrackets)) {
@@ -296,7 +297,7 @@ NULL
     if (!ok) {
         .mastroAbort(c(
             "{.arg {argName}} must be one whole number of at least {min};
-             got {(.formatExamples(val))}.",
+            got {(.formatExamples(val))}.",
             "x" = "The simulator cannot build a design from it."
         ))
     }
@@ -327,7 +328,7 @@ NULL
     if (!(is.logical(val) && length(val) == 1L && !is.na(val))) {
         .mastroAbort(
             "{.arg {argName}} must be TRUE or FALSE;
-             got {(.formatExamples(val))}."
+            got {(.formatExamples(val))}."
         )
     }
 }
@@ -338,10 +339,10 @@ NULL
     if (!ok) {
         .mastroAbort(c(
             "{.arg groups} must name at least 2 distinct groups; got
-             {(.formatExamples(groups))}.",
+            {(.formatExamples(groups))}.",
             "x" = "The fold change is planted between the second group and
-                   the first; with one group the study values would all be
-                   missing.",
+                the first; with one group the study values would all be
+                missing.",
             "i" = "For example {.code groups = c(\"control\", \"treated\")}."
         ))
     }
@@ -362,8 +363,9 @@ NULL
         .checkSimNumber(args[[nm]], nm, min = 0, max = 1)
     }
     .checkSimNumber(args$log2FoldChange, "log2FoldChange")
-    for (nm in c("includeQCs", "includeBlanks", "includeDilutionSeries",
-                 "qcBrackets")) {
+    for (nm in c(
+        "includeQCs", "includeBlanks", "includeDilutionSeries", "qcBrackets"
+    )) {
         .checkSimFlag(args[[nm]], nm)
     }
     if (args$qcBrackets && !args$includeQCs) {
@@ -377,7 +379,7 @@ NULL
     if (args$nBatches > nStudy) {
         .mastroAbort(c(
             "{.arg nBatches} ({args$nBatches}) is larger than the {nStudy}
-             study samples.",
+            study samples.",
             "x" = "Every batch needs at least one study sample.",
             "i" = "Lower {.arg nBatches} or raise {.arg nSamplesPerGroup}."
         ))
@@ -427,8 +429,9 @@ NULL
 ## ion mode (SD 0.08, shared by the analytes and standards of that mode),
 ## drift and batch offsets (.simulateDriftAndBatch), measurement noise (SD
 ## 0.09).
-.simulateTechnicalEffects <- function(fMeta, sched, driftStrength,
-                                      batchShiftSD) {
+.simulateTechnicalEffects <- function(
+    fMeta, sched, driftStrength, batchShiftSD
+) {
     nFeatures <- nrow(fMeta)
     nSamps <- nrow(sched)
     sens <- rbind(

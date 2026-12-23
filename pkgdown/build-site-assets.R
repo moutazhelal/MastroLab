@@ -84,7 +84,8 @@ pipe <- mastroPipeline(
 )
 ex <- suppressWarnings(pretreat(ex, pipe, verbose = FALSE))
 ex <- testContrast(
-    ex, group = "group", contrast = c("treated", "control"), verbose = FALSE
+    ex, group = "group", contrast = c("treated", "control"),
+    covariates = "batch", verbose = FALSE
 )
 ex <- fitPCA(ex, verbose = FALSE)
 
@@ -93,6 +94,7 @@ ex <- suppressWarnings(assessRobustness(
     ex,
     group = "group",
     contrast = c("treated", "control"),
+    covariates = "batch",
     from = "raw",
     drift = c("none", "linear", "loess"),
     normalization = c("pqn", "median"),

@@ -244,3 +244,60 @@ test_that("plotFeatureOrder guards holdout, log labels, imputed, and inputs", {
         class = "mastro_error_input"
     )
 })
+
+test_that("plotFeatureOrder draws the LOESS curve the correction removed", {
+    ## 65 injections with the QCs bunched at the start and one at the end:
+    ## correctDrift() uses a wider span than requested there, and the figure
+    ## must show that curve. Known answer: at every injection, what the
+    ## correction removed is the curve less the median of the QC values.
+    qc <- c(1L, 2L, 3L, 4L, 65L)
+    logMat <- withr::with_seed(7L, matrix(
+        stats::rnorm(2L * 65L, 14, 0.2), nrow = 2L,
+        dimnames = list(c("F1", "F2"), sprintf("S%02d", 1:65))
+    ))
+    cd <- data.frame(
+        sampleType = ifelse(seq_len(65L) %in% qc, "pooledQC", "study"),
+        injectionOrder = seq_len(65L), row.names = colnames(logMat)
+    )
+    x <- MastroExperiment(2^logMat, colData = cd, verbose = FALSE)
+    curveOf <- function(obj) {
+        layerOf(plotFeatureOrder(obj, feature = "F1"), "GeomLine")[[1L]]$data
+    }
+    for (bound in c(1, Inf)) {
+        done <- suppressWarnings(correctDrift(
+            x, "loess", maxNoiseGain = bound, verbose = FALSE
+        ))
+        removed <- logMat["F1", ] - log2(
+            SummarizedExperiment::assay(done, "driftCorrected")["F1", ]
+        )
+        drawn <- curveOf(done)
+        expect_identical(drawn$injectionOrder, as.numeric(seq_len(65L)))
+        expect_equal(
+            drawn$value - stats::median(logMat["F1", qc]), unname(removed),
+            tolerance = 1e-8
+        )
+        ## The panel before the correction stays the first one.
+        built <- ggplot2::ggplot_build(plotFeatureOrder(done, feature = "F1"))
+        panels <- as.character(built$layout$layout$panel)
+        expect_match(panels[1L], "^Before correction")
+        expect_match(panels[2L], "^After correction")
+        ## A QC excluded after the correction was still part of it.
+        later <- filterSamples(done, exclude = "S03", verbose = FALSE)
+        xy <- c("injectionOrder", "value")
+        expect_equal(curveOf(later)[, xy], drawn[, xy])
+    }
+})
+
+test_that("plotFeatureOrder gives a group the color it has elsewhere", {
+    ex <- exampleData()
+    ex$group <- factor(ex$group, levels = c("treated", "control"))
+    built <- ggplot2::ggplot_build(plotFeatureOrder(ex, rownames(ex)[1L]))
+    fill <- built$plot$scales$get_scales("fill")
+    want <- MastroLab:::.groupColors(levels(ex$group), "mastro", NULL)
+    expect_identical(
+        fill$map(c("treated", "control")), unname(want[c("treated", "control")])
+    )
+    expect_identical(
+        intersect(fill$breaks, levels(ex$group)), c("treated", "control")
+    )
+})

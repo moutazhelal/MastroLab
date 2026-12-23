@@ -144,7 +144,8 @@ bars take the first color of the palette, or of \code{colors}.
 ex <- normalizeSamples(exampleData(), method = "pqn", verbose = FALSE)
 ex <- transformValues(ex, method = "log", verbose = FALSE)
 ex <- testContrast(
-    ex, group = "group", contrast = c("treated", "control"), verbose = FALSE
+    ex, group = "group", contrast = c("treated", "control"),
+    covariates = "batch", verbose = FALSE
 )
 plotPValues(ex)
 }

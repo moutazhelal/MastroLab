@@ -322,6 +322,8 @@ NULL
     }
     ## The warning is recorded with the step, as the warnings the worker
     ## raises are, and then shown.
+    logBefore <- .warningLog$messages
+    on.exit(.warningLog$messages <- logBefore, add = TRUE)
     cnd <- tryCatch(.warnDataDrivenLogOffset(driven), warning = identity)
     md <- S4Vectors::metadata(x)
     last <- length(md$mastroRecord$provenance)
@@ -361,11 +363,12 @@ NULL
         return(list(lambda = 1.0, source = "fallbackUnit"))
     }
     noiseFloor <- unname(stats::quantile(pos - y0, probs = 0.05))^2
-    if (ncol(fitMat) < 3L) {
+    if (ncol(fitMat) < 2L) {
         return(list(lambda = max(noiseFloor, 1e-12), source = "noiseFloor"))
     }
     rowN <- rowSums(is.finite(fitMat))
-    usable <- fitMat[rowN >= 3L, , drop = FALSE]
+    minRowN <- min(3L, ncol(fitMat))
+    usable <- fitMat[rowN >= minRowN, , drop = FALSE]
     if (nrow(usable) < 10L) {
         return(list(lambda = max(noiseFloor, 1e-12), source = "noiseFloor"))
     }
@@ -426,36 +429,78 @@ NULL
 ## Every other sample is then calibrated toward that reference
 ## (`vsn2(..., reference = fit)`, which uses only the sample's own values and
 ## the stored reference). Requires >= 42 features in each ion mode.
-.fitVsn <- function(values, fitOn) {
+.fitVsn <- function(values, fitOn, sampleRoles = NULL, ionMode = NULL) {
     fit <- vsn::vsn2(values[, fitOn, drop = FALSE], verbose = FALSE)
     if (identical(as.integer(fitOn), seq_len(ncol(values)))) {
-        return(fit)
+        return(list(vsnFit = fit, skippedBlanks = integer()))
     }
     nStrata <- dim(fit@coefficients)[1L]
     coefs <- array(NA_real_, dim = c(nStrata, ncol(values), 2L))
     coefs[, fitOn, ] <- fit@coefficients
     rest <- setdiff(seq_len(ncol(values)), fitOn)
+    isBlank <- .isBlankRole(sampleRoles, ncol(values))
+    skippedBlanks <- integer()
     if (length(rest) > 0L) {
-        towards <- vsn::vsn2(
-            values[, rest, drop = FALSE], reference = fit, verbose = FALSE
-        )
-        coefs[, rest, ] <- towards@coefficients
+        obsRest <- colSums(is.finite(values[, rest, drop = FALSE]))
+        sparseBlankMask <- isBlank[rest] & obsRest < 42L
+        if (any(sparseBlankMask)) {
+            skippedBlanks <- rest[sparseBlankMask]
+            rest <- rest[!sparseBlankMask]
+        }
     }
-    methods::new(
+    if (length(rest) > 0L) {
+        ## A feature without a value in these samples adds nothing to their
+        ## calibration, and vsn2() warns that it leaves such rows out.
+        calibrate <- function(cols) {
+            .withoutWarning(
+                vsn::vsn2(
+                    values[, cols, drop = FALSE], reference = fit,
+                    verbose = FALSE
+                ),
+                "contained only NA elements"
+            )
+        }
+        nonBlankRest <- rest[!isBlank[rest]]
+        blankRest <- rest[isBlank[rest]]
+        if (length(nonBlankRest) > 0L) {
+            coefs[, nonBlankRest, ] <- calibrate(nonBlankRest)@coefficients
+        }
+        for (bj in blankRest) {
+            resB <- tryCatch(calibrate(bj), error = function(e) NULL)
+            if (is.null(resB)) {
+                skippedBlanks <- c(skippedBlanks, bj)
+            } else {
+                coefs[, bj, ] <- resB@coefficients
+            }
+        }
+    }
+    if (length(skippedBlanks) > 0L) {
+        skippedBlanks <- sort(unique(skippedBlanks))
+        coefs[, skippedBlanks, ] <- 0
+        .warnUnmeasurableBlanks(
+            .sampleLabels(values, skippedBlanks), "VSN", ionMode = ionMode
+        )
+    }
+    vsnFit <- methods::new(
         "vsn",
         coefficients = coefs, strata = fit@strata, mu = fit@mu,
         sigsq = fit@sigsq, hoffset = fit@hoffset, calib = fit@calib,
         lbfgsb = fit@lbfgsb,
         hx = matrix(numeric(0), nrow = 0L, ncol = ncol(values))
     )
+    list(vsnFit = vsnFit, skippedBlanks = skippedBlanks)
 }
 
 .transVSN <- function(
-    values, fitOn = seq_len(ncol(values)), learned = NULL
+    values, fitOn = seq_len(ncol(values)), learned = NULL,
+    sampleRoles = NULL, ionMode = NULL
 ) {
     .requireBackend("vsn", "vsn", "transformation")
     if (!is.null(learned$vsnFit)) {
         pred <- vsn::predict(learned$vsnFit, newdata = values)
+        if (length(learned$skippedBlanks) > 0L) {
+            pred[, learned$skippedBlanks] <- NA_real_
+        }
         dimnames(pred) <- dimnames(values)
         return(list(values = pred, learned = learned))
     }
@@ -471,10 +516,23 @@ NULL
             class = "mastro_error_requirement"
         )
     }
-    vsnFit <- .fitVsn(values, fitOn)
+    fitOut <- .fitVsn(
+        values, fitOn, sampleRoles = sampleRoles, ionMode = ionMode
+    )
+    vsnFit <- fitOut$vsnFit
     pred <- vsn::predict(vsnFit, newdata = values)
+    if (length(fitOut$skippedBlanks) > 0L) {
+        pred[, fitOut$skippedBlanks] <- NA_real_
+    }
     dimnames(pred) <- dimnames(values)
-    list(values = pred, learned = list(vsnFit = vsnFit))
+    list(
+        values = pred,
+        learned = list(
+            vsnFit = vsnFit,
+            skippedBlanks = fitOut$skippedBlanks,
+            sampleIds = colnames(values)
+        )
+    )
 }
 
 ## Square-root and cube-root transformations (Wanichthanarak et al. 2024,
@@ -615,12 +673,15 @@ NULL
 ## Compositional log-ratio helpers (Aitchison 1986; Greenacre et al. 2021,
 ## doi:10.3389/fmicb.2021.727398). Replaces zeros multiplicatively before log
 ## using thresholds estimated strictly from `fitOn` samples.
+## `zCompositions::cmultRepl()` warns when it deletes features or samples with
+## too many zeros; the check of the dimensions stops on that.
 .runCmultRepl <- function(mat) {
     .requireBackend("zCompositions", "clr", "transformation")
     rawRep <- tryCatch(
-        suppressWarnings(suppressMessages(zCompositions::cmultRepl(
-            t(mat), output = "p-counts", z.warning = 0.8
-        ))),
+        .withoutWarning(zCompositions::cmultRepl(
+            t(mat), output = "p-counts", z.warning = 0.8,
+            suppress.print = TRUE
+        ), "zeros/unobserved values"),
         error = function(e) {
             .mastroAbort(
                 c(
@@ -670,6 +731,82 @@ NULL
     repMat
 }
 
+.abortNegativeCompositional <- function(nNeg, methodId) {
+    .mastroAbort(
+        c(
+            sprintf(
+                paste(
+                    "Compositional log-ratio (`%s`) requires non-negative",
+                    "values, but found %d negative value(s)."
+                ),
+                methodId, nNeg
+            ),
+            "i" = paste(
+                "Resolve negative baseline values first (for NMR, run",
+                "`transformValues(x, method = \"atnv\")`), or use",
+                "`method = \"glog\"` / `\"yeoJohnson\"`."
+            )
+        ),
+        class = "mastro_error_assumption"
+    )
+}
+
+## Closure-preserving multiplicative adjustment on positive entries
+## (Martin-Fernandez et al. 2003): rescale observed positive values per
+## sample so the sample total is preserved. When the replaced mass is
+## large relative to observed positives (e.g. sparse blanks), rescale
+## all finite entries by S / (S + Delta) so values stay strictly
+## positive while preserving closure and pairwise ratios.
+.rescaleClosureCol <- function(repCol, rawCol, zRows, posRows) {
+    sPos <- sum(rawCol[posRows])
+    delta <- sum(repCol[zRows])
+    if (!is.finite(sPos) || sPos <= 0 || !is.finite(delta) || delta <= 0) {
+        return(repCol)
+    }
+    if (delta < 0.8 * sPos) {
+        repCol[posRows] <- rawCol[posRows] * (1 - delta / sPos)
+    } else {
+        fac <- sPos / (sPos + delta)
+        repCol[posRows] <- rawCol[posRows] * fac
+        repCol[zRows] <- repCol[zRows] * fac
+    }
+    repCol
+}
+
+.adjustCompositionalClosure <- function(repMat, mat, obs, zeroMask) {
+    if (nrow(mat) < 2L) {
+        return(repMat)
+    }
+    for (j in which(colSums(zeroMask) > 0L)) {
+        zRows <- zeroMask[, j]
+        posRows <- obs[, j] & !zRows
+        if (any(posRows)) {
+            repMat[, j] <- .rescaleClosureCol(
+                repMat[, j], mat[, j], zRows, posRows
+            )
+        }
+    }
+    repMat
+}
+
+.multiplicativeZeroReplace <- function(mat, obs, zeroMask, fitIdx) {
+    thresholds <- stats::setNames(rep(NA_real_, nrow(mat)), rownames(mat))
+    repMat <- mat
+    for (i in seq_len(nrow(mat))) {
+        zCols <- which(zeroMask[i, ])
+        if (length(zCols) == 0L) {
+            next
+        }
+        fitRow <- mat[i, fitIdx]
+        posRow <- fitRow[!is.na(fitRow) & fitRow > 0]
+        lod <- if (length(posRow) > 0L) min(posRow) else 1e-6
+        thresholds[i] <- 0.65 * lod
+        repMat[i, zCols] <- thresholds[i]
+    }
+    repMat <- .adjustCompositionalClosure(repMat, mat, obs, zeroMask)
+    list(values = repMat, thresholds = thresholds)
+}
+
 .replaceCompositionalZeros <- function(
     mat, zeroMethod = "multiplicative", fitOn = seq_len(ncol(mat)),
     methodId = "clr"
@@ -684,7 +821,11 @@ NULL
         fitIdx <- seq_len(ncol(mat))
     }
     obs <- !is.na(mat)
-    zeroMask <- obs & (mat <= 0)
+    negMask <- obs & (mat < 0)
+    if (any(negMask)) {
+        .abortNegativeCompositional(sum(negMask), methodId)
+    }
+    zeroMask <- obs & (mat == 0)
     nZeros <- sum(zeroMask)
     if (nZeros == 0L) {
         return(list(values = mat, nReplaced = 0L, zeroThresholds = NULL))
@@ -709,22 +850,13 @@ NULL
     if (identical(zeroMethod, "cmultRepl")) {
         repMat <- .runCmultRepl(mat)
     } else {
-        repMat <- mat
-        for (i in seq_len(nrow(mat))) {
-            zCols <- which(zeroMask[i, ])
-            if (length(zCols) == 0L) {
-                next
-            }
-            fitRow <- mat[i, fitIdx]
-            posRow <- fitRow[!is.na(fitRow) & fitRow > 0]
-            lod <- if (length(posRow) > 0L) min(posRow) else 1e-6
-            thresholds[i] <- 0.65 * lod
-            repMat[i, zCols] <- thresholds[i]
-        }
+        mRes <- .multiplicativeZeroReplace(mat, obs, zeroMask, fitIdx)
+        repMat <- mRes$values
+        thresholds <- mRes$thresholds
     }
     .mastroWarn(
         sprintf(
-            "Replaced %d zero/non-positive value(s) prior to log-ratio.",
+            "Replaced %d zero value(s) prior to log-ratio.",
             nZeros
         ),
         class = "mastro_warning_assumption"
@@ -895,9 +1027,11 @@ NULL
         } else {
             rownames(isValues)[1L]
         }
+        ## A single reference IS row cannot enter multivariate cmultRepl
+        ## (requires >= 2 parts); apply scalar 0.65 * LOD zero replacement.
         cleanIS <- .replaceCompositionalZeros(
             isValues[targetIS, , drop = FALSE],
-            zeroMethod = zeroMethod, fitOn = fitOn, methodId = "alr"
+            zeroMethod = "multiplicative", fitOn = fitOn, methodId = "alr"
         )
         refLog <- as.numeric(log2(cleanIS$values[1L, ]))
         refId <- targetIS
@@ -1262,11 +1396,40 @@ NULL
     spec
 }
 
+.reportGlogStudyFallback <- function(out, fitOverride, args) {
+    if (!identical(fitOverride, "study") || !is.null(args$lambda)) {
+        return(out)
+    }
+    rec <- S4Vectors::metadata(out)$mastroRecord
+    nProv <- length(rec$provenance)
+    if (nProv < 1L) {
+        return(out)
+    }
+    tagOne <- function(el) {
+        if (!is.list(el)) {
+            return(el)
+        }
+        el$fitSource <- "studyFallback"
+        if (identical(el$source, "fittedReplicates")) {
+            el$source <- "fittedStudyFallback"
+        }
+        el
+    }
+    learned <- rec$provenance[[nProv]]$learned
+    if (is.list(learned) && "lambda" %in% names(learned)) {
+        rec$provenance[[nProv]]$learned <- tagOne(learned)
+    } else if (is.list(learned)) {
+        rec$provenance[[nProv]]$learned <- lapply(learned, tagOne)
+    }
+    S4Vectors::metadata(out)$mastroRecord <- rec
+    out
+}
+
 ## Default fitting sample selector for transformation steps: `glog` fits on
 ## pooled QCs when at least 3 are active (else study samples); methods whose
 ## registry default is `fitOn = "all"` (e.g. `log`, `vsn`, `clr`, `alr`,
-## `atnv`) fit on non-blank active samples so process/solvent blanks never
-## pull learned offsets or calibrations, while still projecting to blanks.
+## `atnv`) fit on the active samples except blanks and dilution QCs, so that
+## neither pulls learned offsets or calibrations. Both are still transformed.
 .transformFitTarget <- function(x, spec, qcSamples = NULL) {
     if (identical(spec$id, "glog")) {
         nQC <- sum(.selectSampleMask(x, "qc", qcSamples = qcSamples))
@@ -1322,25 +1485,27 @@ NULL
 #' - `"log"` and `"glog"`: scalar parameters (`base`, `offset`, `lambda`, `y0`)
 #'   are validated as finite numeric scalars (positive where required). When
 #'   `offset = NULL`, `"log"` uses `offset = 0` whenever every finite value on
-#'   the fitting set is strictly positive; if non-positive values are present
-#'   on the fitting set, it sets a data-driven per-ion-mode offset
-#'   (`0.5 * quantile(x_pos, 0.01)`). Whenever a nonzero offset `c` is used,
-#'   it is recorded in `provenance(x)` and stated in `methodsText()`; an
-#'   offset learned from the data is also stated in a warning, with the
-#'   number of zero or negative values behind it (also with
-#'   `verbose = FALSE`); an offset passed as `offset` is stated in the
-#'   step message. Downstream `log2FC` values then equal differences of
-#'   `log2(x + c)` and attenuate fold changes near `c`.
-#' - `"clr"`: at least 10 active features per ion mode. `zeroMethod` must be
-#'   `"multiplicative"` (default, estimating replacement thresholds from the
-#'   fitting samples only: active non-blank samples, or the training subset
-#'   during held-out assessment) or `"cmultRepl"` (refused when fitting on a
-#'   subset of samples, such as when blanks are present or during held-out
-#'   assessment).
+#'   the fitting set (all active samples except blanks and dilution QCs) is
+#'   strictly positive; if non-positive values are present on the fitting set,
+#'   it sets a data-driven per-ion-mode offset (`0.5 * quantile(x_pos, 0.01)`).
+#'   Values of other samples that are not positive after the offset become `NA`
+#'   with a warning. Whenever a nonzero offset `c` is used, it is recorded in
+#'   `provenance(x)` and stated in `methodsText()`; an offset learned from the
+#'   data is also stated in a warning, with the number of zero or negative
+#'   values behind it (also with `verbose = FALSE`); an offset passed as
+#'   `offset` is stated in the step message. Downstream `log2FC` values then
+#'   equal differences of `log2(x + c)` and attenuate fold changes near `c`.
+#' - `"clr"`: at least 10 active features per ion mode and no negative values.
+#'   `zeroMethod` must be `"multiplicative"` (default, estimating replacement
+#'   thresholds from the fitting samples only: all active samples except blanks
+#'   and dilution QCs, or the training subset during held-out assessment) or
+#'   `"cmultRepl"` (refused for a table with zeros when the fit uses a subset of
+#'   the samples, such as when blanks or dilution QCs are present or during
+#'   held-out assessment).
 #' - `"alr"`: requires matching internal standards in every active ion mode
 #'   (unless `referenceFeature` is given) and valid `referenceIS` /
-#'   `referenceFeature` identifiers; enforces the same `zeroMethod` rules as
-#'   `"clr"`.
+#'   `referenceFeature` identifiers; enforces the same rules as `"clr"` for
+#'   negative values and `zeroMethod`.
 #'
 #' `"clr"` warns when the input has missing values, because each sample is
 #' then centered on its observed features only. `"rankINT"` ranks every sample
@@ -1416,11 +1581,35 @@ transformValues <- function(
         .preflight(x, spec, resolved$layer, qcSamples)
     }
     fitOverride <- .transformFitTarget(x, spec, qcSamples = qcSamples)
+    if (identical(method, "glog") && identical(fitOverride, "study") &&
+            is.null(args$lambda)) {
+        .mastroWarn(
+            c(
+                paste(
+                    "Fewer than 3 pooled QCs are available for",
+                    "`transformValues(method = \"glog\")`; estimating",
+                    "`lambda` from study samples."
+                ),
+                "x" = paste(
+                    "Study-sample variance includes biological variation,",
+                    "which can inflate `lambda` and compress small changes."
+                ),
+                "i" = paste(
+                    "Supply pooled QCs, pass an explicit `lambda`, or use",
+                    "`method = \"log\"` instead."
+                )
+            ),
+            class = "mastro_warning_assumption"
+        )
+    }
     out <- .applyStep(
         x = x, step = "transformation", spec = spec, resolved = resolved,
         name = name, args = args, fitOn = fitOverride, qcSamples = qcSamples,
         seed = seed, verb = "transformValues", verbose = verbose
     )
+    if (identical(method, "glog")) {
+        out <- .reportGlogStudyFallback(out, fitOverride, args)
+    }
     if (identical(method, "log")) {
         out <- .reportLogOffset(out, verbose = verbose)
     }
@@ -1524,8 +1713,12 @@ transformValues <- function(
     worker = .transCLR,
     scale = "linear", outputScale = "log",
     sets = c("normalized", "transformed"), fitOn = "all",
-    perIonMode = TRUE, isMode = "apply", complexity = 2L, minFeatures = 10L,
-    assumptions = "Compositional data; geometric mean stable across samples.",
+    perIonMode = TRUE, isMode = "apply", preservesFoldChange = FALSE,
+    complexity = 2L, minFeatures = 10L,
+    assumptions = paste(
+        "Compositional data; geometric mean stable across samples;",
+        "differences are relative to sample geometric mean, not raw logFC."
+    ),
     citation = "doi:10.3389/fmicb.2021.727398",
     evidence = list(grade = "C", reviewed = "2026-09-25"),
     card = "transformation/clr.md"
@@ -1538,8 +1731,11 @@ transformValues <- function(
     scale = "linear", outputScale = "log",
     sets = c("normalized", "transformed"), fitOn = "all",
     requires = "internalStandards", perIonMode = TRUE, isMode = "source",
-    complexity = 2L,
-    assumptions = "Chosen reference feature or standard is invariant.",
+    preservesFoldChange = FALSE, complexity = 2L,
+    assumptions = paste(
+        "Chosen reference feature or standard is invariant;",
+        "differences are log-ratios to the reference, not raw logFC."
+    ),
     citation = "doi:10.3389/fmicb.2021.727398",
     evidence = list(grade = "C", reviewed = "2026-09-25"),
     card = "transformation/alr.md"

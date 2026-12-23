@@ -124,12 +124,12 @@ pooled QCs, dilution QCs and blanks. These lines compare drift
 corrections and apply the drift step first, inspect inter-batch numbers
 and align batches with `"batchRatio"` before judging and filtering
 features on `"batchCorrected"`, process from the aligned layer, test
-treated against control, and draw the volcano plot above. On these
-example data `assessDrift()` names `"none"`, so `correctDrift()` passes
-the values through unchanged, and aligning batches before `qcMetrics()`
-prevents inter-batch offsets from flagging features whose within-batch
-repeatability is good (`qcFlagReason` separates within-batch from
-across-batch QC RSD).
+treated against control with batch in the model, and draw the volcano
+plot above. On these example data `assessDrift()` names `"none"`, so
+`correctDrift()` passes the values through unchanged, and aligning
+batches before `qcMetrics()` prevents inter-batch offsets from flagging
+features whose within-batch repeatability is good (`qcFlagReason`
+separates within-batch from across-batch QC RSD).
 
 When `assessDrift()` names no method (`NA`) on your own data (for
 instance, when too few pooled QCs can be held out, or when `"none"`
@@ -138,6 +138,30 @@ drift fitter), the workflow applies `"loess"` as a stated default rather
 than picking a candidate from an unseparated score. Because that
 fallback was not tested on your data, still read
 `results(ex, "assessDrift")$summary` and inspect `plotRunOrder(ex)`.
+
+`correctBatch()` aligns the batches by their pooled QCs. A difference
+between batches that the pooled QCs do not show stays in the study
+samples, and when the groups are uneven over the batches it counts as a
+group difference. With `covariates = "batch"` the groups are compared
+within the batches.
+
+`testContrast()` compares amounts, so it cannot judge a metabolite that
+is present in one group and mostly absent in the other: such a feature
+has few measured values, and the filter often sets it aside.
+`testDetection()` compares how often each feature was detected in the
+two groups, within the batches with `batch = "batch"`, and also tests
+the features that only a detection rule set aside. Report both results;
+on the example data the second test calls no feature.
+
+The two batch lines and the arguments `covariates = "batch"` and
+`batch = "batch"` apply to studies with two or more batches. For a
+single batch, leave them out and compute the feature metrics on the
+drift-corrected values with `qcMetrics(ex, from = "driftCorrected")`, as
+in the first recipe of [Pipelines at a
+glance](https://moutazhelal.github.io/MastroLab/articles/pipelines-at-a-glance.html).
+A table without an injection order allows no drift correction: leave out
+`assessDrift()` and `correctDrift()` and start at the batch step or, for
+a single batch, at `qcMetrics(ex, from = "raw")`.
 
 The contrast is tested on the transformed, unimputed values as measured;
 imputation is kept for downstream methods that require a complete matrix
@@ -164,15 +188,19 @@ pipe <- mastroPipeline(
     transformValues = "log"
 )
 ex <- pretreat(ex, pipe)
-ex <- testContrast(ex, group = "group", contrast = c("treated", "control"))
+ex <- testContrast(ex, group = "group", contrast = c("treated", "control"),
+                   covariates = "batch")
+ex <- testDetection(ex, group = "group", contrast = c("treated", "control"),
+                    batch = "batch")
 plotVolcano(ex)
 methodsText(ex)
 ```
 
 When sample quotients are strongly asymmetric on a cohort,
 `normalizeSamples()` raises a sampling-aware symmetry warning naming the
-affected non-blank samples; inspect it with `plotSymmetry()` and
-`assessRobustness()` rather than switching methods on the warning alone.
+affected non-blank samples; inspect it with `assessNormalization()`,
+`plotSymmetry()` and `assessRobustness()` rather than switching methods
+on the warning alone.
 
 <details>
 
@@ -181,15 +209,17 @@ affected non-blank samples; inspect it with `plotSymmetry()` and
 The Methods paragraph these lines produce
 </summary>
 
-    #> Metabolomics data (110 features across 32 injections: 4 dilutionQC, 10 pooledQC, 2 processBlank, 16 study) were processed and analyzed with MastroLab 0.99.0, as recorded in the provenance log; this text was generated with MastroLab 0.99.0 in R 4.6.2. Quality-control metrics were computed (`qcMetrics()`; metric definitions: doi:10.1007/s11306-018-1367-3; doi:10.1007/s11306-022-01926-3) with the flagging thresholds maxRSD = 30, maxDRatio = 50, minQCDetection = 0.7, minStudyDetection = 0.8, maxBlankRatio = 0.2, minDilutionCor = 0.7, minSampleDetection = 0.5, outlierAlpha = 0.001, maxISDeviation = 3.5; 20 feature(s) and 0 sample(s) were flagged. `filterFeatures()` (useQCFlags = TRUE) excluded 20 feature(s) without deleting them, leaving 90 active. In the object as analyzed, 90/110 features and 32/32 samples are active.
+    #> Metabolomics data (110 features across 32 injections: 4 dilutionQC, 10 pooledQC, 2 processBlank, 16 study) were processed and analyzed with MastroLab 0.99.1, as recorded in the provenance log; this text was generated with MastroLab 0.99.1 in R 4.6.2. Quality-control metrics were computed (`qcMetrics()`; metric definitions: doi:10.1007/s11306-018-1367-3; doi:10.1007/s11306-022-01926-3) with the flagging thresholds maxRSD = 30, maxDRatio = 50, minQCDetection = 0.7, minStudyDetection = 0.8, maxBlankRatio = 0.2, minDilutionCor = 0.7, minSampleDetection = 0.5, outlierAlpha = 0.001, maxISDeviation = 3.5; 20 feature(s) and 0 sample(s) were flagged. `filterFeatures()` (useQCFlags = TRUE) excluded 20 feature(s) without deleting them, leaving 90 active. In the object as analyzed, 90/110 features and 32/32 samples are active.
     #> 
     #> Candidate methods for drift were compared on layer "raw" without modifying assay layers (result "assessDrift"; primary criterion: heldOutMedianRSD, within-batch pooled held-out QC RSD); they were ranked using 10000 resample(s) and a 10% improvement margin (doi:10.1038/s41598-021-82017-6); the two halves of the resamples (5000 each) named the same method; suggested: "none". Held-out QC RSD was computed within-batch (`trainingQCRSD` remains run-wide across all batches); differences between batches (batch offsets) are not judged by this check and require `assessBatch()` or the `batch` stage of `assessPipelines()`. Candidate methods for batch were compared on layer "driftCorrected" without modifying assay layers (result "assessBatch"; primary criterion: heldOutRmsRSD); the check shows its numbers without naming a method, and the method applied, if any, was the analyst's choice.
     #> 
     #> Layer "transformed" (used by `testContrast()`; pipeline SHA-256: 597659a99de5) was produced from "raw" by, in order: concurrent QC / reference-material batch ratio scaling (batch = "batchRatio", same method applied to internal standards; doi:10.1186/s13059-023-03047-z) -> probabilistic quotient normalization (normalization = "pqn", reference = "pooledQC", same per-sample factors applied to internal standards; doi:10.1021/ac051632c) -> logarithm (transformation = "log", base = 2, same method applied to internal standards; doi:10.1038/srep38881).
     #> 
-    #> Statistical and multivariate analyses: `testContrast()` via limma on layer "transformed" (treated vs control; group = "group", samples = "study", trend = TRUE, robust = TRUE, adjustScope = "perContrast"; BH-adjusted p < 0.05).
+    #> Statistical and multivariate analyses: `testContrast()` via limma on layer "transformed" (treated vs control; group = "group", covariates = "batch", samples = "study", trend = TRUE, robust = TRUE, adjustScope = "perContrast"; BH-adjusted p < 0.05).
     #> 
-    #> [11 citation(s) available in `$citations` and `$bibtex`]
+    #> `testDetection()` compared how often each feature was detected in "treated" (8 samples) and "control" (8 samples) with Fisher's exact test carried out within the 2 batches of `batch` (the detections in the first group summed over the batches, the number of detecting samples held fixed in every batch; two-sided; doi:10.2307/2340521; doi:10.1111/j.2517-6161.1964.tb00564.x), reading detection from layer "raw" and the record of what each value was: a value counted as detected when it was a number above zero, or when it was missing and recorded as below the lower limit of quantification or above the upper limit of quantification (`detectedStates = c("belowLOQ", "aboveLOQ")`). Besides the 90 active features, the 12 features that `filterFeatures()` had set aside only for being detected in too few samples were tested, 102 in all. 10 of the 102 tested features counted in the BH adjustment at alpha = 0.05: those whose smallest possible p-value, given how many compared samples detected them in each batch, was at most alpha. Leaving out the tests that cannot reach significance is Tarone's idea (doi:10.2307/2531456), which Gilbert used with the false discovery rate (doi:10.1111/j.1467-9876.2005.00475.x), both with a stricter threshold than this one; the rule is valid because it depends only on the total number of samples with a peak in each batch, on which the exact test conditions, so that it is independent of the test under the null hypothesis (doi:10.1073/pnas.0914005107). No feature was called. The smallest p-value this design could give was 0.00032.
+    #> 
+    #> [16 citation(s) available in `$citations` and `$bibtex`]
     #> [All of them are full references; none is DOI-only.]
 
 </details>

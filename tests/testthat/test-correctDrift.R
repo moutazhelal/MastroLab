@@ -212,10 +212,13 @@ test_that("loess recovers a noiseless quadratic trend exactly", {
     ## equidistant from its neighbors (11 and 21; 6 and 26), so with
     ## span = 0.75 (q = 4 of 6) only two QCs keep a positive tricube weight
     ## and the span must be widened there. The six remaining QC values
-    ## (10.25, 10.25, 11, 11, 12.25, 12.25) still have median 11.
+    ## (10.25, 10.25, 11, 11, 12.25, 12.25) still have median 11. The bound
+    ## on the noise gain is switched off here: with it, the local quadratic
+    ## is not used across the wider gap (see the noise-gain tests below).
     qcHeld <- setdiff(qcAll, 16L)
     resHeld <- collectWarnings(MastroLab:::.driftLoessLog(
-        logMat, fitOn = qcHeld, injectionOrder = inj, batchVec = rep("B1", 31L)
+        logMat, fitOn = qcHeld, injectionOrder = inj, batchVec = rep("B1", 31L),
+        maxNoiseGain = Inf
     ))
     expect_equal(unname(resHeld$value$values[1L, ]), rep(11, 31L))
     expect_identical(resHeld$value$learned$nLowerDegree, 0L)
@@ -231,6 +234,221 @@ test_that("loess recovers a noiseless quadratic trend exactly", {
     expect_true(all(resHeld$isMastro))
     expect_match(resHeld$messages, "2 of 2 feature-batch fits", fixed = TRUE)
     expect_match(resHeld$messages, "wider span", fixed = TRUE)
+})
+
+test_that("loess weights in closed form equal those of stats::loess", {
+    ## Known answer: the fitted value at a position is sum(l_i * y_i), so
+    ## fitting the unit vectors with `stats::loess()` returns the l_i.
+    ## `NULL` where `stats::loess()` reports a degenerate fit at some
+    ## position (too few QCs with a positive weight); those settings are
+    ## never used by the worker and are left out of the comparison.
+    byLoess <- function(xObs, xEval, span, degree) {
+        cols <- lapply(seq_along(xObs), function(i) {
+            y <- numeric(length(xObs))
+            y[i] <- 1
+            MastroLab:::.loessCurve(xObs, y, xEval, span, degree)
+        })
+        if (any(vapply(cols, is.null, logical(1L)))) {
+            return(NULL)
+        }
+        do.call(cbind, cols)
+    }
+    nCompared <- 0L
+    layouts <- list(
+        even = c(1, 17, 33, 49, 65), bunched = c(1, 2, 3, 4, 65),
+        seven = c(1, 6, 11, 16, 21, 26, 31), ragged = c(2, 5, 6, 19, 40, 41, 58)
+    )
+    settings <- list(
+        c(0.75, 1), c(0.8, 1), c(1, 1), c(1.2, 1), c(9, 1), c(1, 0),
+        c(0.75, 2), c(1, 2), c(1.5, 2)
+    )
+    for (nm in names(layouts)) {
+        xObs <- layouts[[nm]]
+        xEval <- seq(min(xObs), max(xObs), length.out = 23L)
+        for (st in settings) {
+            deg <- as.integer(st[2L])
+            if (length(xObs) < 6L && deg == 2L) {
+                next
+            }
+            ref <- byLoess(xObs, xEval, st[1L], deg)
+            if (is.null(ref)) {
+                next
+            }
+            nCompared <- nCompared + 1L
+            expect_equal(
+                MastroLab:::.loessHatRows(xObs, xEval, st[1L], deg), ref,
+                tolerance = 1e-7, ignore_attr = TRUE,
+                info = paste(nm, st[1L], deg)
+            )
+        }
+    }
+    expect_gte(nCompared, 20L)
+    ## Interpolating fits have a noise gain of at most 1; a line through
+    ## QCs on one side of a sample does not. Five QCs at 1, 2, 3, 4 and 65,
+    ## span 0.8 (the 3 nearest QCs keep a positive weight): at injection 33
+    ## these are 2, 3 and 4, a line extended by 29 injections.
+    expect_lte(
+        MastroLab:::.loessNoiseGain(c(1, 17, 33, 49, 65), 1:65, 0.8, 1L), 1
+    )
+    expect_gt(
+        MastroLab:::.loessNoiseGain(c(1, 2, 3, 4, 65), 1:65, 0.8, 1L), 100
+    )
+})
+
+test_that("loess bounds the noise gain where QCs do not bracket samples", {
+    ## QCs bunched at the start of a run of 65 injections and one at the
+    ## end; no drift, QC values with small errors. Without the bound a line
+    ## through neighboring QCs is extended over half the run.
+    inj <- seq_len(65L)
+    qc <- c(1L, 2L, 3L, 4L, 65L)
+    logMat <- rbind(F1 = rep(10, 65L), F2 = rep(12, 65L))
+    logMat[1L, qc] <- 10 + c(0.10, -0.15, 0.05, 0.20, 0)
+    logMat[2L, qc] <- 12 + c(-0.20, 0.10, 0.15, -0.05, 0.10)
+    study <- setdiff(inj, qc)
+    run <- function(...) {
+        collectWarnings(MastroLab:::.driftLoessLog(
+            logMat, fitOn = qc, injectionOrder = inj,
+            batchVec = rep("B1", 65L), ...
+        ))
+    }
+    removed <- function(res) {
+        max(abs(res$value$values[, study] - logMat[, study]))
+    }
+    guarded <- run()
+    free <- run(maxNoiseGain = Inf)
+    ## The QC errors are at most 0.2: the bounded curve stays within them,
+    ## the unbounded one removes a "trend" of several log2 units.
+    expect_lt(removed(guarded), 0.2)
+    expect_gt(removed(free), 2)
+    learned <- guarded$value$learned
+    expect_identical(learned$maxNoiseGain, 1)
+    expect_lte(learned$noiseGainUsed[2L], 1 + 1e-8)
+    expect_identical(learned$nSupportAdjusted, 2L)
+    expect_identical(learned$degreeUsed, c(1L, 1L))
+    expect_gt(learned$spanUsed[1L], 1)
+    expect_gt(free$value$learned$noiseGainUsed[2L], 100)
+    expect_identical(free$value$learned$nSupportAdjusted, 0L)
+    ## One classed warning; only the bounded run names the reason.
+    expect_length(guarded$messages, 1L)
+    expect_true(all(guarded$isMastro))
+    expect_match(guarded$messages, "to keep the noise gain", fixed = TRUE)
+    expect_match(guarded$messages, "2 of 2 fits", fixed = TRUE)
+    ## It says where the QCs are missing: injections 5 to 64.
+    expect_match(
+        guarded$messages,
+        "60 injection(s) in batch \"B1\" (injection order 5 to 64)",
+        fixed = TRUE
+    )
+    expect_no_match(free$messages, "to keep the noise gain", fixed = TRUE)
+
+    ## Evenly spaced QCs: the bound changes nothing.
+    even <- c(1L, 17L, 33L, 49L, 65L)
+    flat <- rbind(F1 = rep(10, 65L), F2 = rep(12, 65L))
+    flat[1L, even] <- 10 + c(0.10, -0.15, 0.05, 0.20, 0)
+    runEven <- function(...) {
+        suppressWarnings(MastroLab:::.driftLoessLog(
+            flat, fitOn = even, injectionOrder = inj,
+            batchVec = rep("B1", 65L), ...
+        ))
+    }
+    expect_identical(runEven()$values, runEven(maxNoiseGain = Inf)$values)
+    expect_identical(runEven()$learned$nSupportAdjusted, 0L)
+
+    ## Six QCs or more with a long stretch without one: the degree is
+    ## lowered although the QC count allows degree 2, and the warning says
+    ## so without blaming the number of QCs.
+    gap <- c(1L, 8L, 15L, 22L, 29L, 36L, 65L)
+    wide <- rbind(F1 = rep(10, 65L))
+    wide[1L, gap] <- 10 + c(0.1, -0.1, 0.05, 0, 0.1, -0.05, 0)
+    resGap <- collectWarnings(MastroLab:::.driftLoessLog(
+        wide, fitOn = gap, injectionOrder = inj, batchVec = rep("B1", 65L)
+    ))
+    expect_identical(resGap$value$learned$degreeUsed, c(1L, 1L))
+    expect_identical(resGap$value$learned$nSupportAdjusted, 1L)
+    expect_length(resGap$messages, 1L)
+    expect_match(resGap$messages, "did not use the requested degree")
+    expect_no_match(resGap$messages, "fewer than 6", fixed = TRUE)
+
+    ## A bound below 1 cannot always be reached (a straight line through
+    ## n QCs has a gain of up to about 4 / n at the ends), so it is refused.
+    expect_error(run(maxNoiseGain = 0.5), class = "mastro_error")
+    expect_error(run(maxNoiseGain = c(1, 2)), class = "mastro_error")
+})
+
+test_that("the longest stretch without a QC is found in run order", {
+    gapOf <- function(qc, ord) {
+        MastroLab:::.longestQCGap(ord %in% qc, ord, "B1")
+    }
+    ## In the middle, before the first QC, after the last QC, in any column
+    ## order, and none at all.
+    middle <- list(n = 4L, from = 5L, to = 8L, batch = "B1")
+    expect_identical(gapOf(c(1L, 4L, 9L), 1:10), middle)
+    expect_identical(gapOf(c(1L, 4L, 9L), c(10:6, 1:5)), middle)
+    expect_identical(
+        gapOf(c(6L, 8L), 1:9)[1:3], list(n = 5L, from = 1L, to = 5L)
+    )
+    expect_identical(
+        gapOf(c(1L, 3L), 1:9)[1:3], list(n = 6L, from = 4L, to = 9L)
+    )
+    expect_null(gapOf(1:4, 1:4))
+    ## Injection numbers need not be consecutive: injections are counted.
+    expect_identical(
+        gapOf(c(10L, 40L), c(10L, 20L, 30L, 40L))[1:3],
+        list(n = 2L, from = 20L, to = 30L)
+    )
+    ## The longest over the batches is kept.
+    a <- list(n = 3L, batch = "A")
+    b <- list(n = 5L, batch = "B")
+    expect_identical(MastroLab:::.longerQCGap(NULL, a), a)
+    expect_identical(MastroLab:::.longerQCGap(a, b), b)
+    expect_identical(MastroLab:::.longerQCGap(b, a), b)
+    expect_identical(MastroLab:::.longerQCGap(b, NULL), b)
+})
+
+test_that("the planned loess fit always reaches the noise-gain bound", {
+    ## Property: for any 3 to 20 QC positions, requested span and degree,
+    ## the planned fit has a noise gain at or below the bound at every
+    ## injection between the first and the last QC. (The straight line
+    ## through all QCs, which wide spans approach, never exceeds 1 there.)
+    withr::local_seed(1222L)
+    for (i in seq_len(300L)) {
+        n <- sample(3:20, 1L)
+        xObs <- sort(sample(seq_len(sample(c(30L, 80L, 150L, 400L), 1L)), n))
+        span <- sample(c(0.4, 0.75, 1), 1L)
+        degree <- sample(1:2, 1L)
+        xEval <- seq(min(xObs), max(xObs))
+        for (bound in c(1, 2)) {
+            plan <- MastroLab:::.planLoessFit(xObs, xEval, span, degree, bound)
+            expect_lte(plan$noiseGain, bound * (1 + 1e-8))
+            expect_equal(
+                plan$noiseGain,
+                MastroLab:::.loessNoiseGain(
+                    xObs, xEval, plan$span, plan$degree
+                )
+            )
+        }
+    }
+})
+
+test_that("correctDrift passes maxNoiseGain to loess and records it", {
+    skipIfFastTests()
+    ex <- exampleData()
+    off <- suppressWarnings(
+        correctDrift(ex, "loess", maxNoiseGain = Inf, verbose = FALSE)
+    )
+    recs <- provenance(off, asList = TRUE)
+    byMode <- recs[[length(recs)]]$learned
+    for (mode in names(byMode)) {
+        expect_identical(byMode[[mode]]$maxNoiseGain, Inf, info = mode)
+        expect_identical(byMode[[mode]]$nSupportAdjusted, 0L, info = mode)
+    }
+    on <- suppressWarnings(correctDrift(ex, "loess", verbose = FALSE))
+    recs <- provenance(on, asList = TRUE)
+    byMode <- recs[[length(recs)]]$learned
+    for (mode in names(byMode)) {
+        expect_identical(byMode[[mode]]$maxNoiseGain, 1, info = mode)
+        expect_lte(byMode[[mode]]$noiseGainUsed[2L], 1 + 1e-8)
+    }
 })
 
 test_that("loess records the span it used and counts widened fits", {
@@ -301,9 +519,11 @@ test_that("loess never blows up at positions equidistant from QCs", {
                 ## A correction is made: with three or more QCs left, the fit
                 ## never falls back to "no trend removed" (a zero correction
                 ## would meet the bounds above trivially), and the curve is not
-                ## flat at the left-out position.
+                ## flat. (At the left-out position itself a local line can
+                ## equal the median of the QC values: with two symmetric
+                ## neighbors it is their mean.)
                 expect_false(is.na(got$value$degree))
-                expect_gt(abs(atHeld), 0)
+                expect_gt(diff(range(got$value$dev)), 0)
             }
         }
     }
@@ -1411,4 +1631,30 @@ test_that("drift log forms give the same correction in every log base", {
             base^tgamLog, tgam, tolerance = 1e-4, info = as.character(base)
         )
     }
+})
+
+test_that("drift correction without an injection order names the way on", {
+    x <- exampleData()
+    x$injectionOrder <- NULL
+    for (m in c("linear", "loess")) {
+        err <- expect_error(
+            correctDrift(x, method = m, verbose = FALSE),
+            class = "mastro_error_requirement"
+        )
+        txt <- gsub("[[:space:]]+", " ", conditionMessage(err))
+        expect_match(txt, "leave this step out and continue from layer")
+        expect_match(txt, "colData(x)$injectionOrder", fixed = TRUE)
+    }
+    ## The route the message names runs to the filter.
+    y <- correctBatch(x, method = "batchRatio", from = "raw", verbose = FALSE)
+    y <- qcMetrics(y, from = "batchCorrected", verbose = FALSE)
+    y <- suppressWarnings(filterFeatures(y, verbose = FALSE))
+    expect_true(any(!SummarizedExperiment::rowData(y)$excluded))
+    ## With an order the hint stays away.
+    one <- exampleData()
+    one <- one[, one$sampleType != "pooledQC"]
+    err <- expect_error(
+        correctDrift(one, method = "loess", verbose = FALSE)
+    )
+    expect_no_match(conditionMessage(err), "Without an injection order")
 })

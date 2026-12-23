@@ -154,3 +154,59 @@ test_that("the report flags label use and forced order, and failed plots", {
     expect_match(html, "stageVariance</code> plot of.*could not be drawn")
     expect_match(html, "No varied preprocessing stages")
 })
+
+test_that("the results report shows a feature name in angle brackets", {
+    skipIfFastTests()
+    skip_if_not(rmarkdown::pandoc_available())
+    withr::local_seed(1L)
+    mat <- matrix(
+        2^stats::rnorm(120L, 8, 0.4), 10L,
+        dimnames = list(paste0("F", 1:10), paste0("S", 1:12))
+    )
+    rownames(mat)[1L] <- "name<met>"
+    x <- MastroExperiment(
+        mat, verbose = FALSE, colData = data.frame(
+            sampleType = "study", group = rep(c("a", "b"), 6L),
+            row.names = colnames(mat)
+        )
+    )
+    x <- transformValues(x, method = "log", verbose = FALSE)
+    x <- testContrast(x, contrast = c("a", "b"), verbose = FALSE)
+    out <- withr::local_tempfile(fileext = ".html")
+    reportResults(x, outputFile = out, verbose = FALSE)
+    html <- paste(readLines(out, warn = FALSE), collapse = "\n")
+    expect_match(html, "name&lt;met&gt;", fixed = TRUE)
+    expect_no_match(html, "name<met>", fixed = TRUE)
+})
+
+test_that("the reports return the file that was written", {
+    skip_if_not_installed("rmarkdown")
+    ## render() adds ".html" to a name without an extension.
+    testthat::local_mocked_bindings(
+        render = function(...) {
+            args <- list(...)
+            file <- file.path(
+                args$output_dir, paste0(args$output_file, ".html")
+            )
+            writeLines("<html></html>", file)
+            file
+        },
+        .package = "rmarkdown"
+    )
+    dir <- withr::local_tempdir()
+    written <- function(name) {
+        normalizePath(file.path(dir, paste0(name, ".html")), mustWork = TRUE)
+    }
+    out <- MastroLab:::.renderResultsReportHTML(
+        NULL, NULL, file.path(dir, "results"), "Results", TRUE
+    )
+    expect_identical(out, written("results"))
+    out <- MastroLab:::.renderAssessmentReportHTML(
+        NULL, file.path(dir, "assessment"), "Assessment", TRUE
+    )
+    expect_identical(out, written("assessment"))
+    out <- MastroLab:::.renderQCReportHTML(
+        NULL, NULL, file.path(dir, "qc"), "QC", "batch", TRUE
+    )
+    expect_identical(out, written("qc"))
+})

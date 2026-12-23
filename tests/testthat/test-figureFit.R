@@ -597,3 +597,22 @@ test_that("saving keeps what the user changed after the plot was made", {
     kept <- MastroLab:::.saveReadyPlot(moved, figureSpec())$plot
     expect_identical(kept$theme$legend.location, "plot")
 })
+
+test_that(".replaceScale takes the place of the scale of the same axis", {
+    p <- ggplot2::ggplot(
+        data.frame(x = 1:3, y = 1:3), ggplot2::aes(x = x, y = y)
+    ) +
+        ggplot2::scale_y_continuous(name = "before") +
+        ggplot2::scale_x_continuous(name = "kept")
+    after <- ggplot2::scale_y_continuous(name = "after")
+    scales <- p$scales$clone()
+    expect_silent(MastroLab:::.replaceScale(scales, after))
+    ## ggplot2 leaves the same scales, but announces the replacement.
+    byAdd <- p$scales$clone()
+    suppressMessages(byAdd$add(after))
+    titles <- function(s) vapply(s$scales, function(sc) sc$name, "")
+    expect_identical(titles(scales), c("kept", "after"))
+    expect_identical(titles(scales), titles(byAdd))
+    ## The plot itself keeps its own scale.
+    expect_identical(titles(p$scales), c("before", "kept"))
+})

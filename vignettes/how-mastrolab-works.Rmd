@@ -55,10 +55,13 @@ names or column positions.
                      +------------------+------------------+
                                         |
    1. Drift & QC         checkData() -> assessDrift() -> correctDrift()
-                         -> qcMetrics(from = "driftCorrected") -> filterFeatures()
+                         -> qcMetrics(from = "driftCorrected")
+                         -> filterFeatures()
                                         |
-   2. Assess (read-only) assessBatch / Normalization / Transformation / Imputation / Pipelines()
-                         (drift / measuredFactor / imputation rank; batch / transform / scaling show numbers)
+   2. Assess (read-only) assessBatch / Normalization / Transformation /
+                         Imputation / Pipelines()
+                         (drift / measuredFactor / imputation rank;
+                         batch / transform / scaling show numbers)
                                         |
    3. Pretreat           mastroPipeline() [SHA-256] -> pretreat()
                          (appends layers from driftCorrected; keeps IS in step)
@@ -67,7 +70,8 @@ names or column positions.
                          (steps back past scaling; CV-ANOVA & permutation tests)
                                         |
    5. Multiverse         assessRobustness() -> plotRobustnessVolcano()
-                         (shared-prefix tree; K_eff weights; Janus detection)
+                         (shared-prefix tree; agreement of pipelines;
+                         Janus detection)
                                         |
    6. Publish            figureSpec() -> saveFigure() | methodsText() | reports
 ```
@@ -104,9 +108,9 @@ xSmall
 Every processing verb appends a new assay layer and records its parent layer,
 value `scale`, and cumulative `steps`. At import the `scale` is `"linear"`,
 `"log"`, or `"logRatio"`; transformations can also produce `"power"` or
-`"normalScore"`. Downstream verbs read the newest layer by default (`from = NULL`)
-and refuse invalid scales, such as total-sum normalization on log values.
-Fold-change tests skip `"scaled"` layers (see
+`"normalScore"`. Downstream verbs read the newest layer by default
+(`from = NULL`) and refuse invalid scales, such as total-sum normalization on
+log values. Fold-change tests skip `"scaled"` layers (see
 `vignette("statistics-that-hold-up", package = "MastroLab")`).
 
 If you add a matrix manually, declare its scale and state with `declareLayer()`,
@@ -216,13 +220,16 @@ analyses and takes either a user-specified grid (as below) or
 `passingPipelines` from an `assessPipelines()` result (narrowed by the drift
 check's held-out QC gate when drift varies with at least 5 held-out QCs, and by
 `measuredFactorAgreement` when normalization varies and a `measuredFactor` with
-sufficient study-sample coverage is supplied). `methodsText()` then translates
+sufficient study-sample coverage is supplied). The example data have two
+batches, so both calls include batch in the model. `methodsText()` then
+translates
 the provenance log,
 SHA-256 pipeline digest, and method-card DOIs into manuscript prose and BibTeX:
 
 ```{r provenance-to-methods}
 ex <- testContrast(
-    ex, group = "group", contrast = c("treated", "control"), verbose = FALSE
+    ex, group = "group", contrast = c("treated", "control"),
+    covariates = "batch", verbose = FALSE
 )
 ex <- assessRobustness(
     ex,
@@ -231,6 +238,7 @@ ex <- assessRobustness(
     transformation = c("log", "glog"),
     group = "group",
     contrast = c("treated", "control"),
+    covariates = "batch",
     verbose = FALSE
 )
 

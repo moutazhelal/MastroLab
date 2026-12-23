@@ -1853,6 +1853,22 @@
         pages = "211--243",
         doi = "10.1111/j.2517-6161.1964.tb00553.x"
     ),
+    "10.1111/j.2517-6161.1964.tb00564.x" = utils::bibentry(
+        bibtype = "Article", key = "Birch1964",
+        author = c(
+            utils::person("M. W.", "Birch")
+        ),
+        title = "The Detection of Partial Association, I: The 2 \u00d7 2 Case",
+        journal = paste(
+            "Journal of the Royal Statistical Society Series B: Statistical",
+            "Methodology"
+        ),
+        year = "1964",
+        volume = "26",
+        number = "2",
+        pages = "313--324",
+        doi = "10.1111/j.2517-6161.1964.tb00564.x"
+    ),
     "10.1111/j.2517-6161.1995.tb02031.x" = utils::bibentry(
         bibtype = "Article", key = "Benjamini1995",
         author = c(

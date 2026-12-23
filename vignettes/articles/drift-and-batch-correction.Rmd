@@ -37,7 +37,8 @@ sensitivity or background between batches. This tutorial shows how to:
   explicit `fitOn = "study"`; `"none"` is always available. Non-linear
   curve methods (`"tGAM"`, `"loess"`, splines, and random
   forests) require pooled QCs and refuse to fit on study samples spanning two
-  or more groups.
+  or more groups. Without an injection order no drift correction can run; leave
+  both functions out and continue from the layer `"raw"`.
 - `assessBatch()` and `correctBatch()` require batch metadata or control
   samples depending on the method. `"batchRatio"`, `"limmaBatch"`, and
   `"combat"` need `colData(x)$batch` (>= 2 batches). `"ruvIS"` and `"ruvQC"`
@@ -256,9 +257,16 @@ noQC <- correctBatch(noQC, method = "batchRatio", fitOn = "study", verbose = FAL
 layers(noQC)
 ```
 
+```{r no-qc-order, include = FALSE}
+noQCOrder <- results(noQC, "dataCheck")$runOrder
+```
+
 Notice the warning from `correctDrift(..., method = "linear", fitOn = "study")`
-above: even though the overall run-order balance test passes (`adj. p = 0.202`),
-batch B1's within-batch rank correlation (`R^2 = 0.38`) means fitting a linear
+above: even though the run-order balance test passes, overall
+(`r sprintf("p = %.2f", noQCOrder$pooledPValue)`) and in batch
+`r noQCOrder$worstBatch`, the least balanced one
+(`r sprintf("adjusted p = %.2f", noQCOrder$worstBatchAdjP)`), batch B1's
+within-batch rank correlation (`R^2 = 0.38`) means fitting a linear
 trend on study samples is expected to remove about 25.3% of a constant group
 difference (above the 10% warning threshold). Similarly, `correctBatch(..., method = "batchRatio",
 fitOn = "study")` on imbalanced batches (5/3 and 3/5 control/treated samples

@@ -531,7 +531,8 @@ NULL
 #' ex <- transformValues(ex, method = "log", verbose = FALSE)
 #' ex <- testContrast(
 #'     ex, group = "group", contrast = c("treated", "control"),
-#'     method = "limma", name = "limma_res", verbose = FALSE
+#'     method = "limma", covariates = "batch", name = "limma_res",
+#'     verbose = FALSE
 #' )
 #' ex <- testContrast(
 #'     ex, group = "group", contrast = c("treated", "control"),

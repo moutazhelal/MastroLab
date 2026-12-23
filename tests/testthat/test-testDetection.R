@@ -1518,3 +1518,14 @@ test_that("the two-part test runs with one or two samples in a group", {
     expect_equal(meta$minPValueDesign, 2 / choose(20, 10))
     expect_equal(t10["F01", "pValue"], 2 / choose(20, 10))
 })
+
+test_that("small p-values are written with an exponent", {
+    fmt <- MastroLab:::.formatSmallP
+    expect_identical(fmt(2.834e-57), "2.8e-57")
+    expect_identical(fmt(9.9e-5), "9.9e-05")
+    expect_identical(fmt(1e-4), "0.0001")
+    expect_identical(fmt(0.00123), "0.0012")
+    expect_identical(fmt(0.01), "0.01")
+    expect_identical(fmt(1), "1")
+    expect_identical(fmt(NA_real_), "NA")
+})

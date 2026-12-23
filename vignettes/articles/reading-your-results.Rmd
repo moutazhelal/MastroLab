@@ -24,7 +24,8 @@ shortened version of the analysis in
 [Getting started](getting-started.html). Drift assessment and correction run
 first. Next come quality-control filtering on the drift-corrected
 values, PQN normalization against the pooled QCs, a log transformation, and the
-test.
+test. The samples come from two batches, so batch is in the model
+(`covariates = "batch"`).
 These processing choices are examples; to choose them for your data with
 evidence, see [Choosing processing methods
 with evidence](choosing-methods-with-evidence.html). The cut-off for the
@@ -52,7 +53,8 @@ x <- transformValues(x, method = "log", verbose = FALSE)
 
 alpha <- 0.05
 x <- testContrast(
-    x, group = "group", contrast = c("treated", "control"), alpha = alpha
+    x, group = "group", contrast = c("treated", "control"),
+    covariates = "batch", alpha = alpha
 )
 ```
 

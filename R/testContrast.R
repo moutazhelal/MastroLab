@@ -71,6 +71,58 @@ NULL
     TRUE
 }
 
+## Samples from several batches compared without batch in the model. A batch
+## correction aligns the samples it is fitted to; a difference that stays
+## between the others counts as a group difference where the groups are uneven
+## over the batches. A message, not a refusal: with even groups the test stands.
+.informBatchLeftOut <- function(
+    x, sampIds, grpVec, comparedIds, group, covariates, block, method, verbose
+) {
+    stated <- identical(group, "batch") || "batch" %in% c(covariates, block)
+    if (!isTRUE(verbose) || stated) {
+        return(invisible(NULL))
+    }
+    batch <- .extractCompleteBatch(x, comparedIds)
+    if (is.null(batch)) {
+        return(invisible(NULL))
+    }
+    adjustable <- .canAdjustForBatch(
+        x, sampIds, comparedIds = comparedIds, groupCol = group,
+        grpVec = grpVec
+    )
+    separable <- .isBatchDesignFullRank(
+        grpVec[match(comparedIds, sampIds)], batch
+    )
+    advice <- if (adjustable) {
+        c("i" = paste0(
+            "Add ", if (!identical(method, "limma")) {
+                "{.code method = \"limma\"} and "
+            }, "{.code covariates = \"batch\"} to compare the groups within ",
+            "the batches."
+        ))
+    } else if (!separable) {
+        c("!" = paste(
+            "Batch and group cannot be separated in these samples: the",
+            "difference between the groups can be a difference between batches."
+        ))
+    }
+    .mastroInform(
+        c(
+            "i" = sprintf(
+                paste(
+                    "The compared samples come from %d batches, and batch is",
+                    "not in the model. A difference that remains between the",
+                    "batches counts as a group difference where the groups are",
+                    "uneven over the batches."
+                ),
+                length(unique(batch))
+            ),
+            advice
+        ),
+        verbose = verbose, class = "mastro_message_batch"
+    )
+}
+
 .warnLayerStickyFlags <- function(
     layerName, usesLab, invOrd, hasBatch = TRUE
 ) {
@@ -719,6 +771,90 @@ NULL
     )
 }
 
+## A numeric covariate, a date or a time enters the model with mean 0 and
+## standard deviation 1. If the mean lies far above the spread, as in a date
+## given as a number, the fit loses digits or takes the covariate for a
+## constant. The difference between the groups depends neither on the origin
+## nor on the unit of a covariate. Values that differ by rounding error only
+## become 0, so that the covariate still counts as constant.
+.isNumberLike <- function(vals) {
+    is.numeric(vals) || inherits(vals, c("Date", "POSIXt", "difftime"))
+}
+
+## A class whose package is not loaded, such as the labeled columns of haven,
+## may refuse the conversion. Its numbers are those below the class.
+.covariateNumbers <- function(vals) {
+    tryCatch(as.numeric(vals), error = function(e) as.numeric(unclass(vals)))
+}
+
+.standardizedCovariate <- function(vals) {
+    if (!.isNumberLike(vals)) {
+        return(vals)
+    }
+    vals <- .covariateNumbers(vals)
+    centered <- vals - mean(vals)
+    spread <- stats::sd(centered)
+    if (spread > 1e-12 * max(abs(vals))) centered / spread else 0 * centered
+}
+
+## Batches are labels, also when they are numbered.
+.entersAsTrend <- function(vals, name) {
+    .isNumberLike(vals) && !identical(name, "batch")
+}
+
+## Says how each covariate entered the model, because categories with a number,
+## such as plates 1, 2, and 3, enter as one trend until they are a factor.
+.informCovariates <- function(covDf, verbose) {
+    if (is.null(covDf)) {
+        return(invisible(NULL))
+    }
+    how <- vapply(seq_along(covDf), function(i) {
+        if (.entersAsTrend(covDf[[i]], names(covDf)[i])) {
+            "linear trend"
+        } else {
+            sprintf("%d categories", nlevels(factor(covDf[[i]])))
+        }
+    }, character(1L))
+    .mastroInform(
+        .cliLiteral(sprintf(
+            "Covariates in the model: %s.",
+            paste0("`", names(covDf), "` (", how, ")", collapse = ", ")
+        )),
+        verbose = verbose
+    )
+}
+
+## For the message of a model that cannot be fitted: a column `batch` may hold
+## another number, such as the position in the run.
+.numberedBatchNote <- function(covDf) {
+    vals <- covDf[["batch"]]
+    if (is.null(vals) || !.isNumberLike(vals)) {
+        return(NULL)
+    }
+    c("i" = sprintf(
+        "The numbers in `batch` count as %d categories.",
+        nlevels(factor(vals))
+    ))
+}
+
+.checkFiniteCovariate <- function(vals, cv, sampleIds) {
+    if (!.isNumberLike(vals)) {
+        return(invisible(NULL))
+    }
+    nums <- matrix(.covariateNumbers(vals), nrow = length(sampleIds))
+    isInf <- rowSums(is.infinite(nums)) > 0
+    if (any(isInf)) {
+        .mastroAbort(c(
+            .cliLiteral(sprintf(
+                "Covariate `%s` has infinite values in: %s.",
+                cv, .formatExamples(sampleIds[isInf])
+            )),
+            "i" = "Correct these values or exclude the samples before testing."
+        ))
+    }
+    invisible(NULL)
+}
+
 .checkCovariateColumns <- function(cdSub, sampleIds, covariates, groupCol) {
     if (!is.character(covariates) || any(covariates == groupCol)) {
         .mastroAbort(
@@ -743,7 +879,8 @@ NULL
                 "i" = "Exclude or fill missing covariates before testing."
             ))
         }
-        if (length(unique(vals)) < 2L) {
+        .checkFiniteCovariate(vals, cv, sampleIds)
+        if (length(unique(.standardizedCovariate(vals))) < 2L) {
             .mastroAbort(
                 .cliLiteral(sprintf(
                     "Covariate `%s` is constant across samples.", cv
@@ -839,7 +976,7 @@ NULL
         cdSub, sIds, covariates, block, method, group
     )
     covDf <- if (!is.null(covariates) && length(covariates) > 0L) {
-        as.data.frame(cdSub[, covariates, drop = FALSE])
+        as.data.frame(cdSub[, covariates, drop = FALSE], optional = TRUE)
     } else {
         NULL
     }
@@ -848,6 +985,57 @@ NULL
         mask = mask, sampleIds = sIds, grp = gInfo$grp,
         grpLevels = gInfo$grpLevels, covDf = covDf, blockVec = blkVec
     )
+}
+
+## Says why the model cannot be fitted. The comparison of the groups exists if
+## the groups add their full rank to the covariates. The fault then lies among
+## the covariates: from the last one to the first, each one that the remaining
+## ones cover can go, such as the day when every batch was measured on one day.
+.abortRankDeficient <- function(design, covDf) {
+    covNames <- names(covDf)
+    term <- attr(design, "assign") - 1L
+    rankOf <- function(covs) {
+        qr(cbind(1, design[, term %in% covs, drop = FALSE]))$rank
+    }
+    covs <- needed <- seq_along(covNames)
+    for (i in rev(covs)) {
+        rest <- setdiff(needed, i)
+        needed <- if (rankOf(rest) == rankOf(covs)) rest else needed
+    }
+    covered <- setdiff(covs, needed)
+    hasGroups <- qr(design)$rank == sum(term == 0L) - 1L + rankOf(covs)
+    msg <- if (!hasGroups) {
+        c(
+            "Design matrix is rank-deficient (collinear with `group`).",
+            "x" = "At least one covariate is confounded with `group`.",
+            .numberedBatchNote(covDf),
+            "i" = "Drop the collinear covariate or check `checkData(x)`."
+        )
+    } else if (length(covered) > 0L) {
+        named <- paste0("`", covNames[covered], "`", collapse = ", ")
+        c(
+            .cliLiteral(sprintf(
+                "Already covered by the other covariates: %s.", named
+            )),
+            "i" = .cliLiteral(sprintf(
+                "Leave out %s. The comparison of the groups stays the same.",
+                named
+            ))
+        )
+    } else {
+        ownRank <- vapply(covs, function(i) {
+            rankOf(covs) - rankOf(setdiff(covs, i))
+        }, numeric(1L))
+        shared <- ownRank < tabulate(term, length(covs))
+        c(
+            .cliLiteral(sprintf(
+                "Covariates %s overlap: their effects cannot be told apart.",
+                paste0("`", covNames[shared], "`", collapse = ", ")
+            )),
+            "i" = "Leave one of them out."
+        )
+    }
+    .mastroAbort(msg, class = "mastro_error_assumption")
 }
 
 .buildLimmaDesign <- function(grp, grpLevels, covDf) {
@@ -860,25 +1048,33 @@ NULL
         for (i in seq_len(ncol(covDf))) {
             colVal <- covDf[[i]]
             cName <- paste0("covTerm", i)
-            df[[cName]] <- if (is.character(colVal)) factor(colVal) else colVal
+            df[[cName]] <- if (is.factor(colVal)) {
+                droplevels(colVal)
+            } else if (.entersAsTrend(colVal, names(covDf)[i])) {
+                .standardizedCovariate(colVal)
+            } else {
+                factor(colVal)
+            }
             formTxt <- paste(formTxt, "+", cName)
         }
     }
     des <- stats::model.matrix(stats::as.formula(formTxt), data = df)
-    colnames(des)[seq_along(grpLevels)] <- unname(safeLvls)
-    if (qr(des)$rank < ncol(des)) {
-        .mastroAbort(
-            c(
-                "Design matrix is rank-deficient (collinear with `group`).",
-                "x" = "At least one covariate is confounded with `group`.",
-                "i" = "Drop the collinear covariate or check `checkData(x)`."
-            ),
-            class = "mastro_error_assumption"
+    nGrp <- length(grpLevels)
+    colnames(des)[seq_len(nGrp)] <- unname(safeLvls)
+    if (ncol(des) > nGrp) {
+        colnames(des)[(nGrp + 1L):ncol(des)] <- paste0(
+            "covCol", seq_len(ncol(des) - nGrp)
         )
+    }
+    if (qr(des)$rank < ncol(des)) {
+        .abortRankDeficient(des, covDf)
     }
     if (nrow(des) <= ncol(des)) {
         .mastroAbort(
-            "Zero residual degrees of freedom remain in the linear design.",
+            c(
+                "Zero residual degrees of freedom remain in the linear design.",
+                .numberedBatchNote(covDf)
+            ),
             class = "mastro_error_requirement"
         )
     }
@@ -1088,14 +1284,16 @@ NULL
     if (length(warns) == 0L) {
         warns <- .warnSingleBlockNestedGroup(design, blockVec, grpVec)
     }
-    dupWarns <- character()
+    dupState <- new.env(parent = emptyenv())
+    dupState$warns <- character()
     corFit <- withCallingHandlers(
         limma::duplicateCorrelation(matFit, design, block = blockVec),
         warning = function(w) {
-            dupWarns <<- c(dupWarns, conditionMessage(w))
+            dupState$warns <- c(dupState$warns, conditionMessage(w))
             invokeRestart("muffleWarning")
         }
     )
+    dupWarns <- dupState$warns
     corVal <- as.numeric(corFit$consensus.correlation)
     if (length(corVal) != 1L || !is.finite(corVal)) {
         detail <- if (length(dupWarns) > 0L) {
@@ -1284,6 +1482,10 @@ NULL
         estOk
 }
 
+## The moderated fit. A feature without values in some group has missing
+## coefficients (limma warns), which `.patchMissingLimmaRows()` handles. Not
+## shown from `limma::eBayes()`: a knot of the variance trend moved off tied
+## averages, and the default prior of the B statistic, which is not used.
 .fitLimmaCore <- function(
     matFit, design, blockVec, cMat, trend, robust, requireAllEst = FALSE,
     grpVec = NULL
@@ -1294,13 +1496,15 @@ NULL
     warningsOut <- blkInfo$warnings
     corVal <- blkInfo$corVal
     if (blkInfo$useBlock) {
-        fit1 <- suppressWarnings(limma::lmFit(
+        fit1 <- .withoutWarning(limma::lmFit(
             matFit, design, block = blockVec, correlation = corVal
-        ))
+        ), "Partial NA coefficients")
     } else {
-        fit1 <- suppressWarnings(limma::lmFit(matFit, design))
+        fit1 <- .withoutWarning(
+            limma::lmFit(matFit, design), "Partial NA coefficients"
+        )
     }
-    subFit <- suppressWarnings(limma::contrasts.fit(fit1, cMat))
+    subFit <- limma::contrasts.fit(fit1, cMat)
     patched <- .patchMissingLimmaRows(
         subFit, matFit, design, cMat,
         if (blkInfo$useBlock) blockVec else NULL,
@@ -1348,7 +1552,7 @@ NULL
     }
     nUnshNum <- length(setdiff(unique(blkNum), shared))
     nUnshDen <- length(setdiff(unique(blkDen), shared))
-    if (length(shared) < 3L && nUnshNum >= 2L && nUnshDen >= 2L) {
+    if (nUnshNum >= 2L && nUnshDen >= 2L) {
         return(NULL)
     }
     shared
@@ -1576,7 +1780,13 @@ NULL
 ## When the interval cannot be computed (the backend errors, e.g. two constant
 ## separated groups with >= 50 observations under `exact = FALSE`) the test is
 ## repeated without it, so one feature never aborts the run: the p-value is
-## kept and `ciOk` is FALSE.
+## kept and `ciOk` is FALSE. R's warnings on an interval that cannot be
+## computed, or not at the level asked for, are not shown: the result holds the
+## achieved level and the status of the feature.
+## The normal approximation of `wilcox.test()` takes the upper tail as 1 - p,
+## which loses digits below about 1e-8 and gives 0 below about 1e-16. Such a
+## p-value is taken from the test with the groups swapped, whose lower tail
+## keeps its digits.
 .wilcoxTestSafe <- function(x, y = NULL, exact, testFun = stats::wilcox.test) {
     res <- tryCatch(
         suppressWarnings(testFun(
@@ -1587,7 +1797,17 @@ NULL
     )
     ciOk <- !is.null(res)
     if (!ciOk) {
-        res <- suppressWarnings(testFun(x, y, exact = exact))
+        res <- testFun(x, y, exact = exact)
+    }
+    if (!exact && isTRUE(res$p.value < 1e-8)) {
+        swapped <- if (is.null(y)) {
+            testFun(-x, exact = FALSE)
+        } else {
+            testFun(y, x, exact = FALSE)
+        }
+        if (swapped$statistic < res$statistic) {
+            res$p.value <- swapped$p.value
+        }
     }
     list(res = res, estimate = .hodgesLehmannShift(x, y), ciOk = ciOk)
 }
@@ -1754,12 +1974,13 @@ NULL
     stVec <- c("ok", "insufficientN", "zeroVariance", "ciNotEstimable")[
         as.integer(resMat[8L, ]) + 1L
     ]
-    mTests <- sum(stVec == "ok")
-    pMode <- .resolveRowwisePMode(method, resMat[9L, stVec == "ok"])
+    pOk <- stVec %in% c("ok", "ciNotEstimable") & is.finite(resMat[5L, ])
+    mTests <- sum(pOk)
+    pMode <- .resolveRowwisePMode(method, resMat[9L, pOk])
     if (identical(method, "wilcoxon")) {
         warns <- c(warns, .warnWilcoxFloor(
             resMat[6L, ], resMat[7L, ], paired, mTests, alpha, pair$outName,
-            okMask = (stVec == "ok")
+            okMask = pOk
         ))
     }
     list(
@@ -1810,12 +2031,15 @@ NULL
 }
 
 .adjustContrastPValues <- function(rawList, adjustMethod, adjustScope) {
+    testedIdx <- function(r) {
+        which(r$status %in% c("ok", "ciNotEstimable") & is.finite(r$pValue))
+    }
     if (identical(adjustScope, "global") && length(rawList) > 1L) {
-        allP <- unlist(lapply(rawList, function(r) r$pValue[r$status == "ok"]))
+        allP <- unlist(lapply(rawList, function(r) r$pValue[testedIdx(r)]))
         adjAll <- stats::p.adjust(allP, method = adjustMethod)
         pos <- 0L
         for (i in seq_along(rawList)) {
-            okIdx <- which(rawList[[i]]$status == "ok")
+            okIdx <- testedIdx(rawList[[i]])
             k <- length(okIdx)
             adjVec <- rep(NA_real_, length(rawList[[i]]$pValue))
             if (k > 0L) {
@@ -1828,7 +2052,7 @@ NULL
         return(rawList)
     }
     for (i in seq_along(rawList)) {
-        okIdx <- which(rawList[[i]]$status == "ok")
+        okIdx <- testedIdx(rawList[[i]])
         adjVec <- rep(NA_real_, length(rawList[[i]]$pValue))
         if (length(okIdx) > 0L) {
             adjVec[okIdx] <- stats::p.adjust(
@@ -1946,7 +2170,7 @@ NULL
     warns <- character()
     for (i in seq_along(pairs)) {
         r <- adjList[[i]]
-        sparse <- (r$status == "ok") &
+        sparse <- (r$status %in% c("ok", "ciNotEstimable")) &
             (r$nMeasuredNumerator < 2L | r$nMeasuredDenominator < 2L)
         if (!any(sparse)) {
             next
@@ -2091,7 +2315,9 @@ NULL
 .storeAllContrastResults <- function(
     x, actF, pairs, adjList, effInfo, baseMeta, alpha, resLayer = NULL
 ) {
-    nOkTotal <- sum(vapply(adjList, function(r) sum(r$status == "ok"), 0L))
+    nOkTotal <- sum(vapply(adjList, function(r) {
+        sum(r$status %in% c("ok", "ciNotEstimable") & is.finite(r$pValue))
+    }, 0L))
     if (nOkTotal == 0L) {
         stepped <- !is.null(resLayer$imputationInfo) &&
             identical(resLayer$imputationInfo$mode, "steppedBack")
@@ -2133,7 +2359,7 @@ NULL
     for (i in seq_along(pairs)) {
         p <- pairs[[i]]
         r <- adjList[[i]]
-        nFail <- sum(!r$status %in% c("ok", "excluded"))
+        nFail <- sum(!r$status %in% c("ok", "ciNotEstimable", "excluded"))
         if (nFail > 0L) {
             .mastroWarn(
                 .cliLiteral(sprintf(
@@ -2338,7 +2564,17 @@ NULL
 #'       Hodges--Lehmann shift.
 #' @param covariates Optional character vector of covariate column names in
 #'     `colData(x)` (e.g. `c("batch", "age")`), adjusted jointly when
-#'     `method = "limma"`.
+#'     `method = "limma"`. Include `"batch"` when the samples come from several
+#'     batches, also after `correctBatch()`: a difference that remains between
+#'     the batches otherwise counts as a group difference where the groups are
+#'     uneven over the batches. A message says so when `"batch"` is left out.
+#'     The column `batch`, text, factors and logical values enter as
+#'     categories, so a date stored as text gets one effect per day. Any other
+#'     number, a date (`Date`) or a time (`POSIXct`) enters as one linear trend,
+#'     whatever its unit or starting point. Numbered categories, such as plates
+#'     1, 2, and 3, therefore need `factor()`. A date written as a number such
+#'     as `20250301` jumps at the end of a month: convert it first, with
+#'     `as.Date(as.character(x$date), "%Y%m%d")`.
 #' @param block Optional character string naming a subject or pairing column in
 #'     `colData(x)`. Uses `limma::duplicateCorrelation()` for `"limma"`, and
 #'     exact subject-ID pair matching for `"welch"` and `"wilcoxon"`. Refuses
@@ -2352,7 +2588,10 @@ NULL
 #'     first (e.g. `t(rowsum(t(mat), subject) / as.numeric(table(subject)))`).
 #'     Paired contrasts require at least 3 complete pairs per feature (features
 #'     with `< 3` complete pairs receive `status = "insufficientN"` and
-#'     `pValue = NA`, with pair counts stored in `nCompletePairs`).
+#'     `pValue = NA`, with pair counts stored in `nCompletePairs`). With
+#'     `method = "limma"` and at least 2 unpaired subjects in each group, the
+#'     unpaired samples support the comparison as well: this rule does not
+#'     apply, and the table has no column `nCompletePairs`.
 #' @param name Optional result name in `rowData(x)$mastroResults` for a single
 #'     contrast (`"<numerator>_vs_<denominator>"` when `NULL`).
 #' @param trend Logical scalar (`TRUE` by default): fit an intensity-trended
@@ -2373,8 +2612,9 @@ NULL
 #'     effect, its confidence interval (`ciLow`, `ciHigh`), the confidence
 #'     level that interval achieves (`ciLevel`), the statistic, the raw and
 #'     adjusted p-values, group sizes (`nNumerator`, `nDenominator`; paired
-#'     contrasts add `nCompletePairs`), the count of compared cells recorded
-#'     above the upper limit of quantification (`nAboveLOQ`), and a `status`.
+#'     contrasts add `nCompletePairs`, with the exception named under `block`),
+#'     the count of compared cells recorded above the upper limit of
+#'     quantification (`nAboveLOQ`), and a `status`.
 #'     When the tested layer carries imputed
 #'     values, `nNumerator` and `nDenominator` count filled cells alongside the
 #'     original measured counts (`nMeasuredNumerator`, `nMeasuredDenominator`),
@@ -2408,10 +2648,12 @@ NULL
 #' `status = "zeroVariance"` applies only when all observations across both
 #' groups are equal (or, paired, all differences are zero). `"notEstimable"`
 #' marks a feature whose observed missingness confounds the requested contrast
-#' with covariates (linearly non-estimable on its observed design).
-#' `"ciNotEstimable"` marks a feature whose interval failed to compute
-#' although its p-value did not. None of these enter the multiple-testing
-#' family.
+#' with covariates (linearly non-estimable on its observed design). Neither
+#' `"insufficientN"`, `"zeroVariance"`, nor `"notEstimable"` enters the
+#' multiple-testing family. `"ciNotEstimable"` marks a feature whose confidence
+#' interval failed to compute although its p-value is finite; its bounds and
+#' `ciLevel` stay `NA` while its finite p-value still enters multiple-testing
+#' adjustment.
 #'
 #' @section What it needs:
 #' - A `MastroExperiment` or `SummarizedExperiment` with `colData(x)[[group]]`
@@ -2471,7 +2713,8 @@ NULL
 #' ex <- normalizeSamples(exampleData(), method = "pqn", verbose = FALSE)
 #' ex <- transformValues(ex, method = "log", verbose = FALSE)
 #' ex <- testContrast(
-#'     ex, group = "group", contrast = c("treated", "control"), verbose = FALSE
+#'     ex, group = "group", contrast = c("treated", "control"),
+#'     covariates = "batch", verbose = FALSE
 #' )
 #' head(results(ex, "treated_vs_control"))
 testContrast <- function(
@@ -2531,6 +2774,11 @@ testContrast <- function(
         outNames
     )
     .informInferenceImputation(resLayer, "testContrast", storedTables, verbose)
+    .informBatchLeftOut(
+        x, sInfo$sampleIds, sInfo$grp, comparedIds, group, covariates, block,
+        method, verbose
+    )
+    .informCovariates(sInfo$covDf, verbose)
     engRes$warnings <- c(
         engRes$warnings,
         .warnContrastAboveLOQ(x, actF, aboveInfo),

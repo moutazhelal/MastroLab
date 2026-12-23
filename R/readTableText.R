@@ -28,10 +28,10 @@ NULL
     if (!known) {
         .mastroAbort(c(
             "{.arg encoding} must name one encoding of the text file, e.g.
-             {.val UTF-8} (the default), {.val latin1} or
-             {.val windows-1252}.",
+            {.val UTF-8} (the default), {.val latin1} or
+            {.val windows-1252}.",
             "i" = "{.code iconvlist()} lists the encodings this system can
-                   read."
+                read."
         ))
     }
 }
@@ -40,8 +40,8 @@ NULL
     if (!identical(quote, "\"") && !identical(quote, "")) {
         .mastroAbort(c(
             "{.arg quote} must be {.code quote = \"\\\"\"} (a field may be
-             enclosed in double quotes) or {.code quote = \"\"} (the file
-             uses no quoting).",
+            enclosed in double quotes) or {.code quote = \"\"} (the file
+            uses no quoting).",
             "i" = "No other quote character is read."
         ))
     }
@@ -62,25 +62,25 @@ NULL
     }
     .mastroAbort(c(
         "{.arg sep} must be one character that separates the fields of a
-         text file, not a line end, not the quote character, not a digit or
-         a letter; got {.code {(paste(deparse(sep), collapse = \"\"))}}.",
+        text file, not a line end, not the quote character, not a digit or
+        a letter; got {.code {(paste(deparse(sep), collapse = \"\"))}}.",
         "i" = "For example {.code sep = \";\"} for a file separated by
-               semicolons, or {.code sep = \"\\t\"} for tabs. Without
-               {.arg sep}, a .csv file is read with commas and a .tsv or .txt
-               file with tabs."
+            semicolons, or {.code sep = \"\\t\"} for tabs. Without
+            {.arg sep}, a .csv file is read with commas and a .tsv or .txt
+            file with tabs."
     ))
 }
 
 .abortTextBytes <- function(file, encoding, line, shown) {
     .mastroAbort(c(
         "Line {line} of {.path {basename(file)}} holds bytes that are not
-         valid {.val {encoding}} text: {(.showText(shown))}.",
+        valid {.val {encoding}} text: {(.showText(shown))}.",
         "x" = "A file that cannot be read whole is not read at all: rows
-               would be lost or cells changed.",
+            would be lost or cells changed.",
         "i" = "Declare the file's encoding with {.arg encoding}, for example
-               {.code encoding = \"windows-1252\"} (what Excel on Windows
-               writes for \"CSV\") or {.code encoding = \"latin1\"}, or
-               save the file as UTF-8."
+            {.code encoding = \"windows-1252\"} (what Excel on Windows
+            writes for \"CSV\") or {.code encoding = \"latin1\"}, or
+            save the file as UTF-8."
     ))
 }
 
@@ -96,13 +96,13 @@ NULL
 .abortWideBytes <- function(file, encoding, line, mark) {
     .mastroAbort(c(
         "Line {line} of {.path {basename(file)}} cannot be read as
-         {.val {encoding}} text: it
-         {(.wideBytesWhat[[if (mark) 'mark' else 'zero']])}.",
+        {.val {encoding}} text: it
+        {(.wideBytesWhat[[if (mark) 'mark' else 'zero']])}.",
         "i" = "Such bytes {(if (mark || line == 1L) 'come' else 'may come')}
-               from a UTF-16 file (what Excel writes for
-               \"Unicode Text\"). If this is one, declare it with
-               {.code encoding = \"UTF-16LE\"} (or {.code \"UTF-16BE\"});
-               nothing is assumed without the declaration."
+            from a UTF-16 file (what Excel writes for
+            \"Unicode Text\"). If this is one, declare it with
+            {.code encoding = \"UTF-16LE\"} (or {.code \"UTF-16BE\"});
+            nothing is assumed without the declaration."
     ))
 }
 
@@ -135,7 +135,7 @@ NULL
         .mastroAbort(c(
             "{.path {basename(file)}} is not valid {.val {encoding}} text.",
             "i" = "Declare the file's encoding with {.arg encoding}, or save
-                   the file as UTF-8."
+                the file as UTF-8."
         ))
     }
     txt <- gsub("\r\n?", "\n", sub("^\ufeff", "", txt))
@@ -208,11 +208,11 @@ NULL
     Encoding(shown) <- "UTF-8"
     .mastroWarn(c(
         "{.path {basename(file)}} is declared as {.val {encoding}} text, but
-         its bytes are valid UTF-8 with characters of more than one byte;
-         read as {.val {encoding}}, line {k} is
-         {(.showText(.shortField(shown)))}.",
+        its bytes are valid UTF-8 with characters of more than one byte;
+        read as {.val {encoding}}, line {k} is
+        {(.showText(.shortField(shown)))}.",
         "i" = "The file looks like UTF-8: if it is, leave {.arg encoding} at
-               its default ({.val UTF-8}). The declaration stands."
+            its default ({.val UTF-8}). The declaration stands."
     ), class = "mastro_warning_input")
 }
 
@@ -220,8 +220,9 @@ NULL
 
 ## The separators a file may use instead of its extension's, with their
 ## names in a message.
-.sepNames <- c("," = "comma", ";" = "semicolon", "\t" = "tab",
-               "|" = "vertical bar")
+.sepNames <- c(
+    "," = "comma", ";" = "semicolon", "\t" = "tab", "|" = "vertical bar"
+)
 
 ## How a candidate separator occurs in the lines looked at: the most
 ## frequent count per line (the smaller one on a tie) and the number of
@@ -287,8 +288,9 @@ NULL
         ))
     }
     if (own$mode == 0L && own$lines == n) {
-        return(sprintf("none of the first %d non-empty lines holds a %s",
-                       n, name))
+        return(sprintf(
+            "none of the first %d non-empty lines holds a %s", n, name
+        ))
     }
     if (own$mode == 0L) {
         return(sprintf(
@@ -333,14 +335,14 @@ NULL
     }, character(1))
     .mastroAbort(c(
         "{.path {basename(file)}} is read with {(.sepNames[[sep]])}s between
-         the fields, as its extension
-         .{(tolower(tools::file_ext(file)))} says, but
-         {(.sepMisfit(sep, own, at))}.",
+        the fields, as its extension
+        .{(tolower(tools::file_ext(file)))} says, but
+        {(.sepMisfit(sep, own, at))}.",
         stats::setNames(.cliEscape(occurs), rep("x", length(occurs))),
         stats::setNames(.cliEscape(ways), rep("i", length(ways))),
         "i" = "To read the file as its extension says, declare
-               {.code {(.sepCode(sep))}}. Nothing is applied without your
-               declaration."
+            {.code {(.sepCode(sep))}}. Nothing is applied without your
+            declaration."
     ))
 }
 
@@ -390,12 +392,12 @@ NULL
 .abortStrayQuote <- function(file, line, field) {
     .mastroAbort(c(
         "A double quote in line {line} of {.path {basename(file)}} does not
-         open and close a field: {(.showText(.shortField(field)))}.",
+        open and close a field: {(.showText(.shortField(field)))}.",
         "x" = "A quote counts only where it encloses a whole field; read
-               anywhere else, it would join rows or cut a field.",
+            anywhere else, it would join rows or cut a field.",
         "i" = "Put the field in quotes and double each quote inside it (as
-               in {.code \"5\"\" vial\"}), or declare {.code quote = \"\"} if
-               the file uses no quoting."
+            in {.code \"5\"\" vial\"}), or declare {.code quote = \"\"} if
+            the file uses no quoting."
     ))
 }
 
@@ -464,15 +466,17 @@ NULL
 ## A text file as text cells: no type guessing, no header. Rows are the
 ## file's records (empty lines included). `fromExtension`: the separator is
 ## the extension's, not declared, so it is checked first.
-.readTextCells <- function(file, sep, encoding = "UTF-8", quote = "\"",
-                           fromExtension = FALSE) {
+.readTextCells <- function(
+    file, sep, encoding = "UTF-8", quote = "\"", fromExtension = FALSE
+) {
     .readTextRecords(file, sep, encoding, quote, fromExtension)$cells
 }
 
 ## The cells, and for each record its number of fields and the file line
 ## where it starts.
-.readTextRecords <- function(file, sep, encoding = "UTF-8", quote = "\"",
-                             fromExtension = FALSE) {
+.readTextRecords <- function(
+    file, sep, encoding = "UTF-8", quote = "\"", fromExtension = FALSE
+) {
     lines <- .readTextLines(file, encoding)
     if (length(lines) == 0L) {
         return(list(cells = matrix(character(), 0L, 0L), fields = integer(),
@@ -494,8 +498,10 @@ NULL
         rec$text[hasQuote], rec$line[hasQuote], sep, file
     )
     .warnMultiLineRecords(rec$line, length(lines), file)
-    list(cells = .fieldMatrix(fields), fields = lengths(fields),
-         lines = rec$line)
+    list(
+        cells = .fieldMatrix(fields), fields = lengths(fields),
+        lines = rec$line
+    )
 }
 
 ## ---- Records with another number of fields ---------------------------------
@@ -535,10 +541,12 @@ NULL
     if (length(body) == 0L) {
         return(invisible(NULL))
     }
-    h <- list(line = grid$lines[head[which.max(nf(head))]],
-              fields = max(nf(head)), need = max(last(head)),
-              rows = length(head),
-              lines = grid$lines[c(head[1L], head[length(head)])])
+    h <- list(
+        line = grid$lines[head[which.max(nf(head))]],
+        fields = max(nf(head)), need = max(last(head)),
+        rows = length(head),
+        lines = grid$lines[c(head[1L], head[length(head)])]
+    )
     b <- data.frame(row = body, line = grid$lines[body], fields = nf(body),
                     last = last(body))
     if (!is.null(note) && all(b$last > h$fields)) {
@@ -556,8 +564,9 @@ NULL
     }
     bad <- b$fields != shared | b$last > h$fields
     if (kind != "odd" || any(bad)) {
-        .abortRecordFields(src, h, b, list(kind = kind, shared = shared,
-                                           bad = bad), note)
+        .abortRecordFields(
+            src, h, b, list(kind = kind, shared = shared, bad = bad), note
+        )
     }
     invisible(NULL)
 }
@@ -605,14 +614,19 @@ NULL
     beyond <- ifelse(b$last > h$fields, sprintf(
         "a value beyond the header's %s", .nFields(h$fields)
     ), "")
-    why <- ifelse(b$fields < f$shared, "too few",
-                  ifelse(b$fields > f$shared, "too many", ""))
-    why <- ifelse(nzchar(why) & nzchar(beyond), paste0(why, ": ", beyond),
-                  paste0(why, beyond))
+    why <- ifelse(
+        b$fields < f$shared, "too few",
+        ifelse(b$fields > f$shared, "too many", "")
+    )
+    why <- ifelse(
+        nzchar(why) & nzchar(beyond), paste0(why, ": ", beyond),
+        paste0(why, beyond)
+    )
     out <- sprintf("line %d has %s (%s)", b$line, .nFields(b$fields), why)
     if (length(out) > 5L) {
-        out <- c(utils::head(out, 5L),
-                 sprintf("and %d more", length(out) - 5L))
+        out <- c(
+            utils::head(out, 5L), sprintf("and %d more", length(out) - 5L)
+        )
     }
     out
 }
@@ -646,18 +660,18 @@ NULL
         "In {.path {basename(src$file)}}, {(.recordHead(h, b, f))}",
         stats::setNames(.cliEscape(shown), rep("x", length(shown))),
         "x" = "Read as they stand, their values would land in other columns.
-               Nothing is filled, shifted or dropped.",
+            Nothing is filled, shifted or dropped.",
         "i" = "Usual causes: the separator ({(.sepWord(src$sep))}) inside a
-               field that is not quoted, for example in a number with a
-               thousands or decimal comma, or in a name; a line break inside
-               a field that is not quoted; a field that was lost.",
+            field that is not quoted, for example in a number with a
+            thousands or decimal comma, or in a name; a line break inside
+            a field that is not quoted; a field that was lost.",
         "i" = "Correct those fields or put them in quotes. When the lines only
-               differ by empty cells at their end, open the file in a
-               spreadsheet program and save it again: it writes every line
-               with the same number of fields.",
+            differ by empty cells at their end, open the file in a
+            spreadsheet program and save it again: it writes every line
+            with the same number of fields.",
         if (is.null(note)) {
             c("i" = "Whole lines are counted, also their fields outside the
-                     columns of {.arg range}.")
+                    columns of {.arg range}.")
         },
         note
     ))
@@ -676,8 +690,9 @@ NULL
 ## 4 fields".
 .titleHead <- function(h) {
     if (h$rows == 1L) {
-        return(sprintf("line %d, which holds %s", h$lines[1L],
-                       .nFields(h$fields)))
+        return(sprintf(
+            "line %d, which holds %s", h$lines[1L], .nFields(h$fields)
+        ))
     }
     sprintf("lines %d to %d, of which the widest holds %s", h$lines[1L],
             h$lines[2L], .nFields(h$fields))
@@ -686,8 +701,10 @@ NULL
 ## What the lines below the header hold.
 .titleRows <- function(b) {
     if (length(unique(b$fields)) == 1L) {
-        return(sprintf("all following lines of the table hold %s",
-                       .nFields(b$fields[1L])))
+        return(sprintf(
+            "all following lines of the table hold %s",
+            .nFields(b$fields[1L])
+        ))
     }
     sprintf("every following line of the table holds more (%d to %d fields)",
             min(b$fields), max(b$fields))
@@ -722,16 +739,22 @@ NULL
     if (length(unique(b$fields)) > 1L || length(below) <= length(head)) {
         return(NULL)
     }
-    rect <- c(r1 = min(below), r2 = where[["r2"]], c1 = where[["c1"]],
-              c2 = where[["c2"]])
+    rect <- c(
+        r1 = min(below), r2 = where[["r2"]], c1 = where[["c1"]],
+        c2 = where[["c2"]]
+    )
     rows <- seq.int(rect[["r1"]], length.out = length(head))
     cells <- .cellTextMatrix(grid, rows, seq.int(rect[["c1"]], rect[["c2"]]))
     cells[is.na(cells)] <- ""
-    list(range = .a1Range(rect), lines = grid$lines[rows],
-         cells = lapply(seq_along(rows), function(i) {
-             vapply(utils::head(cells[i, ], 5L), .shortField, character(1),
-                    USE.NAMES = FALSE)
-         }))
+    list(
+        range = .a1Range(rect), lines = grid$lines[rows],
+        cells = lapply(seq_along(rows), function(i) {
+            vapply(
+                utils::head(cells[i, ], 5L), .shortField, character(1),
+                USE.NAMES = FALSE
+            )
+        })
+    )
 }
 
 ## "The header would then start at line 2, whose first cells are ..."; with
@@ -765,17 +788,17 @@ NULL
 .abortTitleLine <- function(src, h, b, ex) {
     .mastroAbort(c(
         "In {.path {basename(src$file)}}, the header is {(.titleHead(h))},
-         while {(.titleRows(b))}: every line below it holds a value beyond
-         the header's last field.",
+        while {(.titleRows(b))}: every line below it holds a value beyond
+        the header's last field.",
         "i" = "If line {h$lines[1L]} is a title or a note above the table,
-               {.arg range} names where the table starts, from its real first
-               header row. {(.titleExampleText(ex))}",
+            {.arg range} names where the table starts, from its real first
+            header row. {(.titleExampleText(ex))}",
         "i" = "If {(.titleBeyond(h, b))}: either the header lacks headings
-               (files written by R's {.fn write.table} with row names lack
-               the first heading; give each column a heading in the file), or
-               the separator stands inside fields that are not quoted
-               ({(.sepWord(src$sep))} inside a number or a name, or a
-               {.arg sep} that is not the file's)."
+            (files written by R's {.fn write.table} with row names lack
+            the first heading; give each column a heading in the file), or
+            the separator stands inside fields that are not quoted
+            ({(.sepWord(src$sep))} inside a number or a name, or a
+            {.arg sep} that is not the file's)."
     ))
 }
 
@@ -794,11 +817,11 @@ NULL
 .warnMultiLine <- function(file, n, first, span) {
     .mastroWarn(c(
         "{n} record(s) of {.path {basename(file)}} span more than one line:
-         a quoted field holds a line break, and the field is read as one
-         cell.",
+        a quoted field holds a line break, and the field is read as one
+        cell.",
         "i" = "The first starts in line {first} and spans {span} lines.",
         "!" = "A double quote that was not meant to open a field looks the
-               same: if line {first} was not meant to go on, look at the
-               quotes there."
+            same: if line {first} was not meant to go on, look at the
+            quotes there."
     ), class = "mastro_warning_input")
 }

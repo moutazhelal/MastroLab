@@ -25,7 +25,8 @@ plotSymmetry(
   ylim = NULL,
   relabel = NULL,
   tag = NULL,
-  spec = NULL
+  spec = NULL,
+  byGroup = FALSE
 )
 }
 \arguments{
@@ -115,6 +116,10 @@ bold upright for \code{"nature"}). \code{NULL} or \code{FALSE}: no panel tag.}
 
 \item{spec}{A \code{figureSpec()} or preset name for this plot. \code{NULL}: the
 session default (\code{setFigureDefaults()}).}
+
+\item{byGroup}{Logical scalar (\code{FALSE} by default). When \code{TRUE}, groups the
+study samples by their stored group label with per-group medians so
+group-linked shifts in symmetry factors are visible directly.}
 }
 \value{
 A \code{ggplot2::ggplot} object. \code{plotData()} returns the stored

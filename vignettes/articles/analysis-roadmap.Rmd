@@ -298,10 +298,10 @@ cross-method disagreement in `plotDisagreement()`.
 | Family | Methods in MastroLab (15 total) | Best used when |
 |---|---|---|
 | **Baseline** | `"none"` | Leave sample intensities unnormalized (when pre-normalized at acquisition or as an unadjusted benchmark baseline) |
-| **Quotient & robust (no QCs or controls needed)** | `"pqn"` (**default**, evidence grade A), `"mdfc"` (evidence grade C), `"median"`, `"mstus"`, `"totalSum"` (baseline only) | General untargeted & biofluid runs. Default `reference = "all"` excludes blanks automatically. Prefer `"pqn"` on balanced cohorts; if PQN's sampling-aware symmetry check warns, inspect `plotSymmetry()` and `plotDisagreement()` or compare `"pqn"` and `"mdfc"` in `assessRobustness()` rather than switching on the warning alone |
+| **Quotient & robust (no QCs or controls needed)** | `"pqn"` (**default**, evidence grade A), `"mdfc"` (evidence grade C), `"median"`, `"mstus"`, `"totalSum"` (baseline only) | General untargeted & biofluid runs. The default `reference = "all"` leaves out blanks and dilution QCs. Prefer `"pqn"` on balanced cohorts; if PQN's sampling-aware symmetry check warns, inspect `plotSymmetry()` and `plotDisagreement()` or compare `"pqn"` and `"mdfc"` in `assessRobustness()` rather than switching on the warning alone (their agreement does not confirm a balanced change) |
 | **Measured physical factor** | `"measuredFactor"` | Urine osmolality/specific gravity, tissue weight, cell count, DNA, or protein is recorded in `colData(x)` |
 | **Internal standards** | `"internalStandard"`, `"bmis"`, `"nomis"`, `"lipidClassIS"` | Spiked standards exist in `altExp(x, "internal_standards")` (`"bmis"` also requires pooled QCs in every batch; `"lipidClassIS"` also requires `rowData(x)$lipidClass`) |
-| **Distributional & label-aware** | `"quantile"`, `"classQuantile"`*, `"ccmn"`*, `"eigenMS"`* | Specialized needs (`"ccmn"`* also requires `altExp(x, "internal_standards")`; `"eigenMS"`* requires a complete log layer and `ProteoMM`); methods marked `*` use group labels (`usesLabels = TRUE`) and are never suggested in label-free rankings |
+| **Distributional & label-aware** | `"quantile"`, `"classQuantile"`\*, `"ccmn"`\*, `"eigenMS"`\* | Specialized needs (`"ccmn"`\* also requires `altExp(x, "internal_standards")`; `"eigenMS"`\* requires a complete log layer and `ProteoMM`); methods marked \* use group labels (`usesLabels = TRUE`) and are never suggested in label-free rankings |
 
 Below we run `assessNormalization()` and `plotSymmetry()` on `exampleData()`
 after drift assessment and correction, following
@@ -350,7 +350,7 @@ this tutorial's default.
 |---|---|---|
 | **Preserve fold-change interpretability** (`goal = "foldChange"`, default) | `"log"` (base 2 default, offset 0 on positive data; auto offset per mode only if non-positive values occur), `"glog"`, `"vsn"`, `"sqrt"`, `"cubeRoot"`, `"none"` | `"log"` gives directly interpretable `log2FC`; `"glog"` and `"vsn"` stabilize low-abundance noise better when additive noise is strong |
 | **Association testing only** (`goal = "association"`) | `"rankINT"`, `"boxCox"`, `"yeoJohnson"` | Drops biological `log2FC` units (`preservesFoldChange = FALSE`); marked as incompatible with fold changes under `goal = "foldChange"` |
-| **Compositional data** | `"clr"`, `"alr"` | Centered or additive log-ratios for closed profiles |
+| **Compositional data** | `"clr"`, `"alr"` | Centered or additive log-ratios for closed profiles; their differences are not fold changes, so they are also marked as incompatible under `goal = "foldChange"` |
 | **NMR negative values** | `"atnv"` | NMR-only pre-transformation (`platform = "NMR"`) |
 
 Here `assessTransformation()` prints its decile-SD numbers and draws the
@@ -433,7 +433,8 @@ Univariate group comparisons:
   repeated-measures designs.
 - `testANOVA()`: multi-group omnibus F-tests or Kruskal–Wallis with FDR.
 - `testDetection()`: Fisher's exact presence/absence test for features detected
-  in one group and absent in another (with `minPValue`-filtered FDR).
+  in one group and absent in another (with `minPValue`-filtered FDR);
+  `batch = "batch"` compares the groups within the batches.
 - Visuals: `plotVolcano()`, `plotEffects()`, `plotPValues()`, `plotFeature()`,
   `plotHeatmap()`, `plotCorrelation()`, `plotROC()`, `plotOverlap()`,
   `plotDetection()`.
@@ -455,7 +456,7 @@ See [Statistics that hold up](statistics-that-hold-up.html) and
 A single pipeline produces one p-value per feature; `assessRobustness()` tests
 whether that conclusion survives across the alternative pipelines you list:
 
-```{r demo-robustness, fig.width = 7.4, fig.height = 4.2, fig.alt = "Robustness volcano plot from assessRobustness on exampleData showing features classified as robust across four alternative normalization and transformation pipelines versus fragile or null features."}
+```{r demo-robustness, fig.width = 7.4, fig.height = 5.2, fig.alt = "Robustness volcano plot from assessRobustness on exampleData showing features classified as robust across four alternative normalization and transformation pipelines versus non-significant features."}
 exRob <- suppressWarnings(assessRobustness(
     ex,
     pipelines = list(
@@ -478,6 +479,7 @@ exRob <- suppressWarnings(assessRobustness(
     ),
     group = "group",
     contrast = c("treated", "control"),
+    covariates = "batch",
     verbose = FALSE
 ))
 plotRobustnessVolcano(exRob)

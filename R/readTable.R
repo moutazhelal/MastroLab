@@ -34,17 +34,17 @@ NULL
 .abortEmptySampleTypes <- function(ids, fromData) {
     advice <- if (fromData) {
         "Fill these cells of the column {.val sampleType} in
-         {.arg sampleData}."
+        {.arg sampleData}."
     } else {
         "Fill these cells in the file, or leave the column out of the sample
-         information and give the sample type of every sample in a column
-         {.val sampleType} of {.arg sampleData}."
+        information and give the sample type of every sample in a column
+        {.val sampleType} of {.arg sampleData}."
     }
     .mastroAbort(c(
         "{length(ids)} sample(s) have no sample type:
-         {(.formatExamples(ids))}.",
+        {(.formatExamples(ids))}.",
         "x" = "An empty cell in the column {.val sampleType} cannot be
-               declared in {.arg roleLabels}.",
+            declared in {.arg roleLabels}.",
         "i" = advice
     ))
 }
@@ -64,10 +64,10 @@ NULL
 .abortUndeclaredTypes <- function(bad) {
     .mastroAbort(c(
         "The sample-type label(s) {(.joinQuoted(bad))} are neither declared
-         nor sample types of MastroLab.",
+        nor sample types of MastroLab.",
         "i" = "Declare what each label is with {.arg roleLabels}, e.g.
-               {.code {(.roleLabelsExample(bad))}}; nothing is guessed from a
-               label.",
+            {.code {(.roleLabelsExample(bad))}}; nothing is guessed from a
+            label.",
         "i" = "Sample types: {.val {(.validSampleTypes)}}."
     ))
 }
@@ -88,11 +88,11 @@ NULL
     if (!"group" %in% colnames(cd)) {
         .mastroAbort(c(
             "{.arg qcLabel} or {.arg roleLabels} was given, but the samples
-             have no sample information named {.val sampleType} or
-             {.val group} to look the labels up in.",
+            have no sample information named {.val sampleType} or
+            {.val group} to look the labels up in.",
             "i" = "Name the sample information that holds the labels
-                   {.val sampleType} or {.val group} (in {.arg sampleInfo},
-                   {.arg sampleInfoRows} or {.arg sampleData})."
+                {.val sampleType} or {.val group} (in {.arg sampleInfo},
+                {.arg sampleInfoRows} or {.arg sampleData})."
         ))
     }
     parsed <- list(groups = as.character(cd$group), sampleIds = rownames(cd))
@@ -113,9 +113,9 @@ NULL
         if (length(clash) > 0L) {
             .mastroAbort(c(
                 "Column(s) {(.joinQuoted(clash))} of {.arg sampleData} also
-                 come from the file.",
+                come from the file.",
                 "i" = "Rename them in {.arg sampleData}, or leave them out of
-                       the sample information declared for the file."
+                    the sample information declared for the file."
             ))
         }
         for (nm in colnames(extra)) {
@@ -286,7 +286,7 @@ NULL
         if (!is.null(f$skipped)) c("i" = "Skipped {f$skipped}."),
         if (!is.null(f$pairs)) {
             c("i" = "{f$pairs} (metabolite, sample) pair(s) do not occur in
-                     the file; their cells are {.val missing}.")
+                    the file; their cells are {.val missing}.")
         },
         if (!is.null(f$merge)) c("i" = "{f$merge}"),
         if (!is.null(f$roles)) c("i" = "{f$roles}")
@@ -336,9 +336,9 @@ NULL
     tryCatch(decide(), mastro_error_input = function(e) {
         .mastroAbort(c(
             "Every non-empty value cell of row {note$row}, the first row below
-             the header, holds text that is not declared.",
+            the header, holds text that is not declared.",
             "i" = "If that row is part of the header, declare
-                   {.code headerRows = {note$headerRows}}.",
+                {.code headerRows = {note$headerRows}}.",
             "x" = .cliEscape(unname(e$message)),
             .cliEscape(e$body)
         ))

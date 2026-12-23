@@ -322,7 +322,9 @@ NULL
 #'   only 3--4 values left in a group).
 #' - `"kruskal"`: Kruskal--Wallis rank test.
 #' @param covariates Optional character vector of covariate columns in
-#'     `colData(x)` (adjusted when `method = "limma"`).
+#'     `colData(x)` (adjusted when `method = "limma"`). Include `"batch"` when
+#'     the samples come from several batches. Numbers, dates and text enter the
+#'     model as described in `?testContrast`.
 #' @param block Optional subject-blocking column in `colData(x)` (supported when
 #'     `method = "limma"` via `limma::duplicateCorrelation()`). Refuses blocks
 #'     completely spanned by the design or giving non-finite intrablock
@@ -451,7 +453,9 @@ NULL
 #' @examples
 #' ex <- normalizeSamples(exampleData(), method = "pqn", verbose = FALSE)
 #' ex <- transformValues(ex, method = "log", verbose = FALSE)
-#' ex <- testANOVA(ex, group = "group", verbose = FALSE)
+#' ex <- testANOVA(
+#'     ex, group = "group", covariates = "batch", verbose = FALSE
+#' )
 #' head(results(ex, "anova"))
 testANOVA <- function(
     x, group = "group", method = c("limma", "welch", "kruskal"),
@@ -466,9 +470,8 @@ testANOVA <- function(
     }
     .validateStatsThresholds(adjustMethod, alpha)
     resLayer <- .resolveInferenceLayer(x, from, "testANOVA")
-    sMethod <- if (identical(method, "limma")) "limma" else "welch"
     sInfo <- .extractInferenceSamples(
-        x, group, covariates, block, samples, sMethod
+        x, group, covariates, block, samples, method
     )
     actF <- .requireActiveFeatures(x)
     lock <- .lockInferenceContext(
@@ -498,6 +501,11 @@ testANOVA <- function(
         list(SummarizedExperiment::rowData(stored$x)$mastroResults[[name]]),
         verbose
     )
+    .informBatchLeftOut(
+        x, sInfo$sampleIds, sInfo$grp, sInfo$sampleIds, group, covariates,
+        block, method, verbose
+    )
+    .informCovariates(sInfo$covDf, verbose)
     params <- list(
         group = group, covariates = covariates, block = block,
         samples = samples, trend = trend, robust = robust,

@@ -342,6 +342,29 @@ test_that("saveFigure keeps a MastroLab plot's legend, style and palette", {
     expect_true(file.exists(saveFigure(p, f, spec = sp, verbose = FALSE)))
 })
 
+test_that("unusable relative sizes of a composition are named", {
+    skipIfFastTests()
+    skip_if_not_installed("patchwork")
+    p <- ggplot2::ggplot(data.frame(x = 1:3, y = 1:3), ggplot2::aes(x, y)) +
+        ggplot2::geom_point()
+    save <- function(...) {
+        saveFigure(
+            patchwork::wrap_plots(p, p, ...),
+            withr::local_tempfile(fileext = ".png"), verbose = FALSE
+        )
+    }
+    for (sizes in list(c("2", "a"), c(0, 0), c(1, Inf))) {
+        err <- expect_error(save(widths = sizes), class = "mastro_error_input")
+        msg <- oneLine(conditionMessage(err))
+        expect_match(msg, paste("widths =", deparse1(sizes)), fixed = TRUE)
+        expect_no_match(msg, "too small", fixed = TRUE)
+    }
+    expect_error(save(heights = "a", ncol = 1), "`heights = \"a\"`")
+    ## Usable sizes are saved, also numbers written as text.
+    expect_no_error(save(widths = c("2", "1")))
+    expect_no_error(save(widths = grid::unit(c(2, 1), "null")))
+})
+
 test_that("saving plots composed side by side refits each panel's titles", {
     skipIfFastTests()
     ## A composition of MastroLab plots (`+`, wrap_plots(), as the figures

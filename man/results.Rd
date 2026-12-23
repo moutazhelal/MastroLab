@@ -12,8 +12,8 @@ results(x, name = NULL, verbose = TRUE)
 \item{name}{Optional character string naming one stored result to retrieve,
 or \code{NULL} (default) to list all stored results.}
 
-\item{verbose}{Logical scalar (\code{TRUE} by default); when \code{FALSE}, progress
-and summary messages are suppressed while warnings remain visible.}
+\item{verbose}{Logical scalar accepted for API consistency across accessor
+verbs; \code{results()} runs silently.}
 }
 \value{
 When \code{name = NULL}, a summary \code{data.frame} of stored results. Its

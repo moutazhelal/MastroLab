@@ -87,25 +87,27 @@ values unchanged).
 \item \code{"log"} and \code{"glog"}: scalar parameters (\code{base}, \code{offset}, \code{lambda}, \code{y0})
 are validated as finite numeric scalars (positive where required). When
 \code{offset = NULL}, \code{"log"} uses \code{offset = 0} whenever every finite value on
-the fitting set is strictly positive; if non-positive values are present
-on the fitting set, it sets a data-driven per-ion-mode offset
-(\code{0.5 * quantile(x_pos, 0.01)}). Whenever a nonzero offset \code{c} is used,
-it is recorded in \code{provenance(x)} and stated in \code{methodsText()}; an
-offset learned from the data is also stated in a warning, with the
-number of zero or negative values behind it (also with
-\code{verbose = FALSE}); an offset passed as \code{offset} is stated in the
-step message. Downstream \code{log2FC} values then equal differences of
-\code{log2(x + c)} and attenuate fold changes near \code{c}.
-\item \code{"clr"}: at least 10 active features per ion mode. \code{zeroMethod} must be
-\code{"multiplicative"} (default, estimating replacement thresholds from the
-fitting samples only: active non-blank samples, or the training subset
-during held-out assessment) or \code{"cmultRepl"} (refused when fitting on a
-subset of samples, such as when blanks are present or during held-out
-assessment).
+the fitting set (all active samples except blanks and dilution QCs) is
+strictly positive; if non-positive values are present on the fitting set,
+it sets a data-driven per-ion-mode offset (\code{0.5 * quantile(x_pos, 0.01)}).
+Values of other samples that are not positive after the offset become \code{NA}
+with a warning. Whenever a nonzero offset \code{c} is used, it is recorded in
+\code{provenance(x)} and stated in \code{methodsText()}; an offset learned from the
+data is also stated in a warning, with the number of zero or negative
+values behind it (also with \code{verbose = FALSE}); an offset passed as
+\code{offset} is stated in the step message. Downstream \code{log2FC} values then
+equal differences of \code{log2(x + c)} and attenuate fold changes near \code{c}.
+\item \code{"clr"}: at least 10 active features per ion mode and no negative values.
+\code{zeroMethod} must be \code{"multiplicative"} (default, estimating replacement
+thresholds from the fitting samples only: all active samples except blanks
+and dilution QCs, or the training subset during held-out assessment) or
+\code{"cmultRepl"} (refused for a table with zeros when the fit uses a subset of
+the samples, such as when blanks or dilution QCs are present or during
+held-out assessment).
 \item \code{"alr"}: requires matching internal standards in every active ion mode
 (unless \code{referenceFeature} is given) and valid \code{referenceIS} /
-\code{referenceFeature} identifiers; enforces the same \code{zeroMethod} rules as
-\code{"clr"}.
+\code{referenceFeature} identifiers; enforces the same rules as \code{"clr"} for
+negative values and \code{zeroMethod}.
 }
 
 \code{"clr"} warns when the input has missing values, because each sample is

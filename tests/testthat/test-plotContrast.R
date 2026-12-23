@@ -431,7 +431,16 @@ test_that("plotPValues draws every stored p-value against the uniform", {
 })
 
 test_that("plotPValues draws bins of 0.05 against their uniform null count", {
-    ex <- contrastFixture()
+    ex <- suppressWarnings(normalizeSamples(
+        filterFeatures(qcMetrics(exampleData(), verbose = FALSE),
+                       verbose = FALSE),
+        method = "pqn", verbose = FALSE
+    ))
+    ex <- transformValues(ex, method = "log", verbose = FALSE)
+    ex <- testContrast(
+        ex, group = "group", contrast = c("treated", "control"),
+        verbose = FALSE
+    )
     tbl <- results(ex, "treated_vs_control")
     pv <- tbl$pValue[tbl$status == "ok" & is.finite(tbl$pValue)]
     n <- length(pv)

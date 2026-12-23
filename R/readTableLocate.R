@@ -41,15 +41,15 @@ NULL
         "Cells next to {.arg range} {.val {range}} are not empty.",
         if (rowBelow) {
             c("x" = "The row directly below the range, row {below}, holds
-                     cells.")
+                    cells.")
         },
         if (colRight) {
             c("x" = "The column directly to the right of the range, column
-                     {(.columnLetters(right))}, holds cells in the rows of the
-                     range.")
+                    {(.columnLetters(right))}, holds cells in the rows of the
+                    range.")
         },
         "i" = "The range is read exactly as declared. If those cells belong
-               to the table, widen {.arg range}."
+            to the table, widen {.arg range}."
     ), class = "mastro_warning_input")
 }
 
@@ -158,25 +158,25 @@ NULL
     .mastroAbort(c(
         "The table has empty rows between its body rows.",
         "x" = "The runs of rows that hold cells:
-               {(paste(vapply(runs, .runText, character(1)),
-               collapse = \"; \"))}.",
+            {(paste(vapply(runs, .runText, character(1)),
+            collapse = \"; \"))}.",
         "i" = "A sheet with several tables needs {.arg range}: one table at
-               a time. A table's rectangle starts at its first header row
-               and ends at its last body row and its last column;
-               {.arg headerRows} says how many header rows it has.",
+            a time. A table's rectangle starts at its first header row
+            and ends at its last body row and its last column;
+            {.arg headerRows} says how many header rows it has.",
         "i" = "{(.runExample(runs, headerRows))}",
         "!" = "A title above the header and a totals row below the last
-               metabolite must stay outside {.arg range}."
+            metabolite must stay outside {.arg range}."
     ))
 }
 
 .abortNoBodyRows <- function(rect, headerRows) {
     .mastroAbort(c(
         "The table {(.a1Range(rect))} has no rows with cells below its
-         {headerRows} header row(s).",
+        {headerRows} header row(s).",
         "i" = "Check {.arg headerRows} and {.arg range}: the header rows are
-               the first rows of the table, every other row holds one
-               metabolite, sample or value."
+            the first rows of the table, every other row holds one
+            metabolite, sample or value."
     ))
 }
 
@@ -223,12 +223,12 @@ NULL
     if (any(inBody)) {
         .mastroAbort(c(
             "Merged cells reach into the body rows of the table:
-             {(.joinQuoted(merges$ref[inBody]))}.",
+            {(.joinQuoted(merges$ref[inBody]))}.",
             "i" = "Unmerge these cells or leave them out of {.arg range}.",
             "i" = "If the merged cells are header cells, check both:
-                   whether {.arg range} starts above the table's first header
-                   row, and whether the table has more header rows than
-                   {.arg headerRows} says ({length(rows$header)})."
+                whether {.arg range} starts above the table's first header
+                row, and whether the table has more header rows than
+                {.arg headerRows} says ({length(rows$header)})."
         ))
     }
     for (k in which(merges$r1 %in% rows$header)) {

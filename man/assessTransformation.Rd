@@ -75,8 +75,8 @@ usual default, and you choose the transformation.
 \code{results(x, name)$diagnostics$numbersOnly} is \code{TRUE}. \code{goal} selects which
 candidates are compatible with fold changes. Under
 \code{goal = "foldChange"} (default), transforms that drop log fold-change
-units (\code{rankINT}, \code{boxCox}, \code{yeoJohnson}) are named in the summary. In the
-table they are marked \code{suggestable} \code{FALSE} with the reason.
+units (\code{rankINT}, \code{boxCox}, \code{yeoJohnson}, \code{clr}, \code{alr}) are named in the
+summary. In the table they are marked \code{suggestable} \code{FALSE} with the reason.
 }
 \section{What it needs}{
 

@@ -155,6 +155,24 @@ test_that("the color bar of counts has whole numbers that match them", {
     expect_identical(fill$get_labels(), c("5", "10"))
 })
 
+test_that("the numbers of a color bar of large counts keep their distance", {
+    ## The square-root scale moves large counts together: 1000 and 1500 ran
+    ## into each other below the bar.
+    wholeBreaks <- MastroLab:::.wholeBreaks
+    expect_identical(wholeBreaks(c(1, 1584)), c(10, 200, 1000))
+    expect_identical(wholeBreaks(c(1, 836)), c(50, 200, 500))
+    for (top in c(101, 250, 999, 1000, 4321, 98765)) {
+        b <- wholeBreaks(c(1, top))
+        expect_true(length(b) >= 2L && length(b) <= 4L)
+        expect_true(all(b >= 1 & b <= top & b == round(b)))
+        expect_true(all(diff(sqrt(b)) >= (sqrt(top) - 1) / 4))
+    }
+    ## Counts that start high, no round number on the bar, and one count.
+    expect_identical(wholeBreaks(c(900, 1100)), 1000)
+    expect_identical(wholeBreaks(c(150, 160)), 160)
+    expect_identical(wholeBreaks(c(500, 500)), 500)
+})
+
 ## A result whose occupied squares are not adjacent: three features on/off
 ## (6 of 6 against 0 of 6) and two off/on, so only (0, 6) and (6, 0) hold
 ## features.
@@ -348,4 +366,97 @@ test_that("plotDetection() draws the results testDetection() does not refuse", {
     }
     ## Nothing called: no framed-cell caption key is drawn.
     expect_null(plotDetection(full)$labels$caption)
+})
+
+## A stored result of two groups of `n` samples: ten features seen in every
+## treated and in one control sample (called), and twenty seen in about two
+## thirds of either group. `gap`: the last feature is unknown ("missing", no
+## count) in every control sample.
+detectionOfSize <- function(n, gap = FALSE) {
+    cached(paste0("detectionOfSize", n, gap), {
+        g <- rep(c("treated", "control"), each = n)
+        withr::local_seed(4L)
+        det <- rbind(
+            matrix(g == "treated" | seq_len(2L * n) == 2L * n, 10L, 2L * n,
+                   byrow = TRUE),
+            matrix(stats::runif(40L * n) < 0.67, 20L)
+        )
+        vals <- ifelse(det, 1000, NA_real_)
+        dimnames(vals) <- list(sprintf("F%02d", 1:30),
+                               sprintf("S%03d", seq_len(2L * n)))
+        status <- ifelse(det, "measured", "notDetected")
+        dimnames(status) <- dimnames(vals)
+        if (gap) {
+            vals[30L, g == "control"] <- NA_real_
+            status[30L, g == "control"] <- "missing"
+        }
+        x <- MastroExperiment(vals, colData = data.frame(
+            group = g, row.names = colnames(vals)
+        ), verbose = FALSE)
+        SummarizedExperiment::assay(x, "valueStatus") <- status
+        testDetection(x, contrast = c("treated", "control"),
+                      excludeMissing = gap, verbose = FALSE)
+    })
+}
+
+test_that("squares without room for text lose the number, then the count", {
+    skipIfFastTests()
+    room <- function(a, b) {
+        MastroLab:::.detectionRoom(list(nDenominator = a, nNumerator = b))
+    }
+    expect_identical(room(12L, 6L), "key")
+    expect_identical(room(6L, 13L), "count")
+    expect_identical(room(24L, 24L), "count")
+    expect_identical(room(25L, 6L), "point")
+    texts <- function(p) {
+        built <- ggplot2::ggplot_build(figurePanels(p)[[1L]])$data
+        unlist(lapply(built, function(d) as.character(d$label)))
+    }
+    ## Up to 12 samples per group: counts and numbered frames.
+    small <- plotDetection(detectionOfSize(12L))
+    expect_true(all(c("10", "[1]") %in% texts(small)))
+    expect_match(oneLine(small$labels$caption), "Framed cells: [1] F01",
+                 fixed = TRUE)
+    ## Up to 24: the counts alone; the caption names the features.
+    middle <- plotDetection(detectionOfSize(20L))
+    expect_identical(texts(middle), gridOf(middle)$label)
+    expect_identical(oneLine(middle$labels$caption), paste0(
+        "Called at BH-adjusted p <= 0.05, the smallest adjusted p first: ",
+        paste(sprintf("F%02d", 1:10), collapse = ", "), "."
+    ))
+})
+
+test_that("large groups are drawn as points, the called ones ringed", {
+    skipIfFastTests()
+    p <- plotDetection(detectionOfSize(40L))
+    g <- gridOf(p)
+    built <- ggplot2::ggplot_build(figurePanels(p)[[1L]])
+    ## No text and no cells: one point per square, and a ring around the
+    ## square of the ten called features.
+    expect_null(unlist(lapply(built$data, function(d) d$label)))
+    at <- lapply(built$data, function(d) paste(d$x, d$y))
+    expect_setequal(c(at[[1L]], at[[3L]]), squares(g))
+    expect_identical(at[[2L]], squares(g)[g$called])
+    expect_identical(at[[2L]], "1 40")
+    expect_identical(unique(built$data[[2L]]$colour), "#1a1a1a")
+    expect_gt(built$data[[2L]]$size, built$data[[3L]]$size)
+    expect_identical(g$nFeatures[g$called], 10L)
+    expect_match(oneLine(p$labels$subtitle), "p <= 0.05 (ringed)",
+                 fixed = TRUE)
+    expect_match(oneLine(p$labels$caption), "first: F01, F02", fixed = TRUE)
+    ## Round numbers on the axes, in a square panel that `aspect` frees.
+    axis <- built$layout$panel_params[[1L]]$x$get_labels()
+    expect_identical(axis, c("0", "10", "20", "30", "40"))
+    expect_identical(p$theme$aspect.ratio, 1)
+    expect_null(plotDetection(
+        detectionOfSize(40L), aspect = FALSE
+    )$theme$aspect.ratio)
+    ## A feature without a known control sample stands on the margin.
+    m <- plotDetection(detectionOfSize(40L, gap = TRUE))
+    mb <- ggplot2::ggplot_build(figurePanels(m)[[1L]])
+    expect_identical(mb$layout$panel_params[[1L]]$x$get_labels()[1L], "NA")
+    out <- mb$data[[1L]]
+    expect_identical(sum(out$x < 0), 1L)
+    expect_identical(out$fill[out$x < 0],
+                     MastroLab:::.reservedColors[["notSignificant"]])
 })

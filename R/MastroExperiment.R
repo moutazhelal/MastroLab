@@ -828,19 +828,19 @@ MastroExperiment <- function(
 
 ## One line counting the labels of the value-status record, in the order of
 ## `.valueStatusLabels`; none when every cell was measured.
-.showValueStatusLine <- function(object) {
+.formatValueStatusLine <- function(object) {
     vs <- .valueStatusOf(object)
     counts <- tabulate(
         match(vs, .valueStatusLabels), nbins = length(.valueStatusLabels)
     )
     shown <- counts > 0L
     if (!any(shown[-1L])) {
-        return(invisible(NULL))
+        return(character())
     }
-    cat(sprintf(
-        "value status: %s\n",
+    sprintf(
+        "value status: %s",
         paste(counts[shown], .valueStatusLabels[shown], collapse = ", ")
-    ))
+    )
 }
 
 #' @rdname MastroExperiment
@@ -879,7 +879,10 @@ methods::setMethod("show", "MastroExperiment", function(object) {
         "layers (%d): %s\n",
         length(anames), paste(anames, collapse = ", ")
     ))
-    .showValueStatusLine(object)
+    vsLine <- .formatValueStatusLine(object)
+    if (length(vsLine) > 0L) {
+        cat(vsLine, "\n", sep = "")
+    }
     rNames <- .reducedDimNamesFast(object)
     if (length(rNames) > 0L) {
         cat("embeddings:", paste(rNames, collapse = ", "), "\n")

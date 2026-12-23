@@ -67,7 +67,8 @@ pipe <- mastroPipeline(
 )
 ex <- suppressWarnings(pretreat(ex, pipe, verbose = FALSE))
 ex <- testContrast(
-    ex, group = "group", contrast = c("treated", "control"), verbose = FALSE
+    ex, group = "group", contrast = c("treated", "control"),
+    covariates = "batch", verbose = FALSE
 )
 exCmp <- testContrast(
     ex, group = "group", contrast = c("treated", "control"),
@@ -101,6 +102,7 @@ ex <- suppressWarnings(assessRobustness(
     ex,
     group = "group",
     contrast = c("treated", "control"),
+    covariates = "batch",
     from = "raw",
     drift = c("none", "linear", "loess"),
     normalization = c("pqn", "median"),
@@ -349,9 +351,9 @@ compItems <- list(
     list(
         fn = "plotVolcano",
         plotFn = function(sp) plotVolcano(ex, spec = sp),
-        desc = "Effect size vs unadjusted -log10 p-value with group-colored count pills.",
+        desc = "Effect size vs unadjusted -log10 p-value, with the number of features higher and lower.",
         call = "plotVolcano(ex)",
-        alt = "Volcano plot with treated vs control fold change, unadjusted minus log10 p-value, and count pills"
+        alt = "Volcano plot with treated vs control fold change, unadjusted minus log10 p-value, and the counts of higher and lower features"
     ),
     list(
         fn = "plotEffects",
@@ -417,9 +419,9 @@ modelItems <- list(
     list(
         fn = "plotScores",
         plotFn = function(sp) plotScores(ex, samples = "study", spec = sp),
-        desc = "Principal component or latent-variable scores with direct on-plot group names.",
+        desc = "Principal component or latent-variable scores, colored by group (names on the plot at 100 mm or wider, a legend below).",
         call = 'plotScores(ex, samples = "study")',
-        alt = "PCA scores plot with directly labeled control and treated groups"
+        alt = "PCA scores plot of the control and treated groups in two colors"
     ),
     list(
         fn = "plotCVScores",
@@ -498,7 +500,7 @@ robItems <- list(
     list(
         fn = "plotRobustnessHeatmap",
         plotFn = function(sp) plotRobustnessHeatmap(ex, spec = sp),
-        desc = "Feature-by-pipeline significance matrix contrasting robust and fragile hits.",
+        desc = "Feature-by-pipeline matrix of significance, with the consensus class of each feature.",
         call = "plotRobustnessHeatmap(ex)",
         alt = "Heatmap of feature significance across candidate preprocessing pipelines"
     ),

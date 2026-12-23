@@ -120,6 +120,14 @@ NULL
     out
 }
 
+.needsFillRows <- function(values, aboveLimit = NULL) {
+    if (!is.null(aboveLimit)) {
+        rowSums(is.na(values) & !aboveLimit) > 0L
+    } else {
+        MatrixGenerics::rowAnyNAs(values)
+    }
+}
+
 ## Half-minimum imputation (Wei et al. 2018, doi:10.1038/s41598-017-19120-0):
 ## 0.5 * min(observed in `fitOn`) on linear scale; on a log layer of base b
 ## (`logBase`) min - log_b(2), so b^(y_imp) == 0.5 * x_min whatever the base
@@ -128,13 +136,15 @@ NULL
     values, fitOn = seq_len(ncol(values)), aboveLimit = NULL
 ) {
     mins <- MatrixGenerics::rowMins(values[, fitOn, drop = FALSE], na.rm = TRUE)
-    if (any(is.finite(mins) & mins <= 0)) {
+    needsFill <- .needsFillRows(values, aboveLimit)
+    bad <- is.finite(mins) & ((needsFill & mins <= 0) | mins < 0)
+    if (any(bad)) {
         .mastroAbort(
             "Linear half-minimum imputation requires positive minimums.",
             class = "mastro_error_assumption"
         )
     }
-    repVals <- 0.5 * mins
+    repVals <- 0.5 * pmax(mins, 0)
     names(repVals) <- rownames(values)
     list(
         values = .fillFeatureVector(values, repVals, fitOn, aboveLimit),
@@ -174,7 +184,22 @@ NULL
     )
 }
 
-.halfMinLogExact <- function(mins, rows, el, fallbackBase) {
+.checkHalfMinPhysical <- function(xMin, needsFill, scaleRef) {
+    tolZero <- 1e-12 * max(scaleRef, 0)
+    tolNeg <- -1e-9 * max(scaleRef, 1)
+    bad <- is.finite(xMin) & ((needsFill & xMin <= tolZero) | xMin < tolNeg)
+    if (any(bad)) {
+        .mastroAbort(
+            "Half-minimum imputation requires positive physical minimums.",
+            class = "mastro_error_assumption"
+        )
+    }
+    pmax(xMin, 0)
+}
+
+.halfMinLogExact <- function(
+    mins, rows, el, fallbackBase, needsFill = rep(TRUE, length(mins))
+) {
     b <- if (is.numeric(el$base) && length(el$base) == 1L) {
         el$base
     } else {
@@ -188,17 +213,15 @@ NULL
     if (off == 0) {
         return(mins[rows] - log(2, base = b))
     }
-    xMin <- b^mins[rows] - off
-    if (any(is.finite(xMin) & xMin <= 0)) {
-        .mastroAbort(
-            "Half-minimum imputation requires positive physical minimums.",
-            class = "mastro_error_assumption"
-        )
-    }
+    xMin <- .checkHalfMinPhysical(
+        b^mins[rows] - off, needsFill[rows], abs(off)
+    )
     log(0.5 * xMin + off, base = b)
 }
 
-.halfMinGlogExact <- function(mins, rows, el, fallbackBase) {
+.halfMinGlogExact <- function(
+    mins, rows, el, fallbackBase, needsFill = rep(TRUE, length(mins))
+) {
     b <- if (is.numeric(el$base) && length(el$base) == 1L) {
         el$base
     } else {
@@ -207,13 +230,11 @@ NULL
     lam <- el$lambda
     y0 <- if (is.numeric(el$y0) && length(el$y0) == 1L) el$y0 else 0
     u <- b^mins[rows]
-    xMin <- (u - lam / u) / 2 + y0
-    if (any(is.finite(xMin) & xMin <= 0)) {
-        .mastroAbort(
-            "Half-minimum imputation requires positive physical minimums.",
-            class = "mastro_error_assumption"
-        )
-    }
+    xMin <- .checkHalfMinPhysical(
+        (u - lam / u) / 2 + y0,
+        needsFill[rows],
+        max(abs(y0), sqrt(max(lam, 0)))
+    )
     sHalf <- 0.5 * xMin - y0
     log(sHalf + sqrt(sHalf^2 + lam), base = b)
 }
@@ -240,22 +261,27 @@ NULL
     )
 }
 
-.applyHalfMinByMode <- function(mins, rowIds, perMode, modeMap, fn, logBase) {
+.applyHalfMinByMode <- function(
+    mins, rowIds, perMode, modeMap, fn, logBase,
+    needsFill = rep(TRUE, length(mins))
+) {
     if (is.null(names(perMode)) || is.null(rowIds)) {
-        return(fn(mins, seq_along(mins), perMode[[1L]], logBase))
+        return(fn(mins, seq_along(mins), perMode[[1L]], logBase, needsFill))
     }
     repVals <- rep(NA_real_, length(mins))
     modes <- unname(modeMap[rowIds])
     for (m in names(perMode)) {
         rIdx <- which(modes == m)
         if (length(rIdx) > 0L) {
-            repVals[rIdx] <- fn(mins, rIdx, perMode[[m]], logBase)
+            repVals[rIdx] <- fn(mins, rIdx, perMode[[m]], logBase, needsFill)
         }
     }
     repVals
 }
 
-.computeHalfMinLogReplacements <- function(mins, rowIds, logBase, halfMinSpec) {
+.computeHalfMinLogReplacements <- function(
+    mins, rowIds, logBase, halfMinSpec, needsFill = rep(TRUE, length(mins))
+) {
     if (is.null(halfMinSpec) || identical(halfMinSpec$kind, "plainLog")) {
         return(mins - log(2, base = logBase))
     }
@@ -276,7 +302,7 @@ NULL
     }
     fn <- if (isGlog) .halfMinGlogExact else .halfMinLogExact
     .applyHalfMinByMode(
-        mins, rowIds, perMode, halfMinSpec$modeMap, fn, logBase
+        mins, rowIds, perMode, halfMinSpec$modeMap, fn, logBase, needsFill
     )
 }
 
@@ -285,8 +311,9 @@ NULL
     aboveLimit = NULL
 ) {
     mins <- MatrixGenerics::rowMins(values[, fitOn, drop = FALSE], na.rm = TRUE)
+    needsFill <- .needsFillRows(values, aboveLimit)
     repVals <- .computeHalfMinLogReplacements(
-        mins, rownames(values), logBase, halfMinSpec
+        mins, rownames(values), logBase, halfMinSpec, needsFill = needsFill
     )
     names(repVals) <- rownames(values)
     list(
@@ -812,6 +839,7 @@ NULL
     }
     subMat <- if (margin == 2L) t(xSub) else xSub
     kSub <- min(kSafe, nrow(xSub) - 1L)
+    ## MsCoreUtils announces the margin at every call.
     subOut <- .callBackend("impute", methodId, suppressMessages(
         MsCoreUtils::impute_knn(
             subMat, MARGIN = margin, k = kSub, colmax = 1
@@ -1274,20 +1302,20 @@ NULL
     )
 }
 
-## Two-step mechanism-aware MAR + MNAR imputation (Dekermanjian et al. 2022,
-## doi:10.1186/s12859-022-04659-1; hybrid strategies were suggested by Lazar
-## et al. 2016, doi:10.1021/acs.jproteome.5b00981): splits incomplete features
-## into MAR (`randna = TRUE`) vs low-abundance MNAR (`randna = FALSE`) and
-## applies dedicated MAR and MNAR imputers. `logBase` is the base of the log
-## layer, handed on to sub-imputers whose log form depends on it.
-.runSubImputerOnLog <- function(
-    subMat, fitOn, subMethod, logBase = 2, halfMinSpec = NULL,
-    aboveLimit = NULL
-) {
-    if (nrow(subMat) == 0L || !anyNA(subMat)) {
-        return(subMat)
+.resolveHybridSubSpec <- function(subMethod) {
+    if (identical(subMethod, "hybrid")) {
+        .mastroAbort(
+            paste(
+                "`mar` and `mnar` sub-methods of `hybrid` imputation cannot",
+                "themselves be `\"hybrid\"`."
+            ),
+            class = "mastro_error_input"
+        )
     }
     subSpec <- .method("imputation", subMethod)
+    if (length(subSpec$package) > 0L) {
+        .requireBackend(subSpec$package, subSpec$id, "imputation")
+    }
     if (identical(subSpec$scale, "linear") && is.null(subSpec$logForm)) {
         .mastroAbort(
             .cliLiteral(sprintf(
@@ -1295,11 +1323,18 @@ NULL
             ))
         )
     }
-    wFn <- if (!is.null(subSpec$logForm)) {
-        .lookupSpecWorker(subSpec, TRUE)
-    } else {
-        .lookupSpecWorker(subSpec, FALSE)
+    subSpec
+}
+
+.runSubImputerOnLog <- function(
+    subMat, fitOn, subMethod, logBase = 2, halfMinSpec = NULL,
+    aboveLimit = NULL
+) {
+    if (nrow(subMat) == 0L || !anyNA(subMat)) {
+        return(subMat)
     }
+    subSpec <- .resolveHybridSubSpec(subMethod)
+    wFn <- .lookupSpecWorker(subSpec, !is.null(subSpec$logForm))
     fitSub <- intersect(fitOn, seq_len(ncol(subMat)))
     if (length(fitSub) == 0L) {
         fitSub <- seq_len(ncol(subMat))
@@ -1318,6 +1353,33 @@ NULL
     do.call(wFn, callArgs)$values
 }
 
+.hybridApplyPartition <- function(
+    values, rowMask, fitOn, subMethod, logBase, halfMinSpec, aboveLimit
+) {
+    rowWise <- c("halfMin", "min", "median", "mean")
+    if (subMethod %in% rowWise) {
+        subAbove <- if (!is.null(aboveLimit)) {
+            aboveLimit[rowMask, , drop = FALSE]
+        } else {
+            NULL
+        }
+        return(.runSubImputerOnLog(
+            values[rowMask, , drop = FALSE], fitOn, subMethod,
+            logBase, halfMinSpec, subAbove
+        ))
+    }
+    fullOut <- .runSubImputerOnLog(
+        values, fitOn, subMethod, logBase, halfMinSpec, aboveLimit
+    )
+    fullOut[rowMask, , drop = FALSE]
+}
+
+## Two-step mechanism-aware MAR + MNAR imputation (Dekermanjian et al. 2022,
+## doi:10.1186/s12859-022-04659-1; hybrid strategies were suggested by Lazar
+## et al. 2016, doi:10.1021/acs.jproteome.5b00981): splits incomplete features
+## into MAR (`randna = TRUE`) vs low-abundance MNAR (`randna = FALSE`) and
+## applies dedicated MAR and MNAR imputers. `logBase` is the base of the log
+## layer, handed on to sub-imputers whose log form depends on it.
 .impHybrid <- function(
     values,
     fitOn = seq_len(ncol(values)),
@@ -1329,6 +1391,8 @@ NULL
     halfMinSpec = NULL,
     aboveLimit = NULL
 ) {
+    .resolveHybridSubSpec(mar)
+    .resolveHybridSubSpec(mnar)
     if (!is.null(randna)) {
         validRandna <- is.logical(randna) &&
             length(randna) == nrow(values) &&
@@ -1345,27 +1409,18 @@ NULL
         cutoff <- stats::quantile(means, probs = mnarQuantile, na.rm = TRUE)
         isMar <- is.finite(means) & (means > cutoff)
     }
+    ## Run cross-feature/sample-distribution sub-imputers on the full active
+    ## matrix (Lazar et al. 2016) while running row-wise summary sub-imputers
+    ## strictly on their assigned partition.
     out <- values
-    if (any(isMar)) {
-        abMar <- if (!is.null(aboveLimit)) {
-            aboveLimit[isMar, , drop = FALSE]
-        } else {
-            NULL
-        }
-        out[isMar, ] <- .runSubImputerOnLog(
-            values[isMar, , drop = FALSE], fitOn, mar, logBase, halfMinSpec,
-            abMar
+    if (any(isMar) && anyNA(values[isMar, , drop = FALSE])) {
+        out[isMar, ] <- .hybridApplyPartition(
+            values, isMar, fitOn, mar, logBase, halfMinSpec, aboveLimit
         )
     }
-    if (any(!isMar)) {
-        abMnar <- if (!is.null(aboveLimit)) {
-            aboveLimit[!isMar, , drop = FALSE]
-        } else {
-            NULL
-        }
-        out[!isMar, ] <- .runSubImputerOnLog(
-            values[!isMar, , drop = FALSE], fitOn, mnar, logBase, halfMinSpec,
-            abMnar
+    if (any(!isMar) && anyNA(values[!isMar, , drop = FALSE])) {
+        out[!isMar, ] <- .hybridApplyPartition(
+            values, !isMar, fitOn, mnar, logBase, halfMinSpec, aboveLimit
         )
     }
     list(
@@ -1609,13 +1664,6 @@ NULL
     if (!any(above)) NULL else above
 }
 
-.aboveLimitInput <- function(x, spec, from) {
-    if (identical(spec$id, "none")) {
-        return(NULL)
-    }
-    .aboveLimitMatrix(x, from)
-}
-
 ## Active feature names whose active study cells are all recorded "aboveLOQ"
 ## gaps in the input layer. Plain all-NA features without the "aboveLOQ" mark
 ## are not included.
@@ -1637,8 +1685,9 @@ NULL
 ## Active feature names with zero observed (non-NA) values in `fitOnIdx`,
 ## excluding features already recorded in `excludeFeats` (all active study
 ## cells recorded "aboveLOQ").
-.allEmptyFitFeatures <- function(x, layerName, fitOnIdx,
-                                 excludeFeats = character()) {
+.allEmptyFitFeatures <- function(
+    x, layerName, fitOnIdx, excludeFeats = character()
+) {
     actFeat <- .activeFeatures(x)
     if (!any(actFeat) || length(fitOnIdx) == 0L) {
         return(character())
@@ -1846,8 +1895,9 @@ NULL
 ## What `.applyStep()` needs for an imputation step: above-limit gaps, features
 ## with zero observed values in `fitOn`, empty active non-blank samples, and
 ## the wrapped worker; NULL when there is nothing to keep empty or skip.
-.prepareAboveLimit <- function(x, step, spec, resolved, args,
-                               fitOn = NULL, qcSamples = NULL) {
+.prepareAboveLimit <- function(
+    x, step, spec, resolved, args, fitOn = NULL, qcSamples = NULL
+) {
     if (!identical(step, "imputation")) {
         return(NULL)
     }
@@ -1977,9 +2027,9 @@ NULL
     )
 }
 
-.warnAboveLimitLeftEmpty <- function(nCells, feats,
-                                     skippedFeats = character(),
-                                     emptyFeats = character()) {
+.warnAboveLimitLeftEmpty <- function(
+    nCells, feats, skippedFeats = character(), emptyFeats = character()
+) {
     emptyLine <- if (length(emptyFeats) > 0L) {
         c("!" = .cliLiteral(sprintf(
             paste(

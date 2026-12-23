@@ -221,8 +221,10 @@ NULL
 ## step down (also on a leaf whose step failed). `stepRunner` runs a step as
 ## `.dispatchPipelineStep()` does (the verb), or with a held-out QC left out
 ## of every fit (`.heldOutStepRunner()`).
-.runPrefixBranch <- function(curX, curLayer, grp, depth, leafCallback, seed,
-                             stepRunner = .dispatchPipelineStep) {
+.runPrefixBranch <- function(
+    curX, curLayer, grp, depth, leafCallback, seed,
+    stepRunner = .dispatchPipelineStep
+) {
     proto <- grp[[1L]]$pipeline$steps[[depth]]
     vNm <- names(grp[[1L]]$pipeline$steps)[depth]
     outNm <- sprintf(".pStep_%d", depth)
@@ -459,8 +461,10 @@ NULL
 
 ## Runs one pipeline step with `leftName` (the held-out QC) left out of the
 ## samples it learns from; the worker applies the fit to that QC.
-.applyHeldOutStep <- function(x, verbName, stepSettings, fromLayer, outName,
-                              allowInvalidOrder, seed, leftName) {
+.applyHeldOutStep <- function(
+    x, verbName, stepSettings, fromLayer, outName, allowInvalidOrder, seed,
+    leftName
+) {
     stName <- unname(.verbToStepMap[[verbName]])
     spec <- .method(stName, stepSettings$method)
     refusal <- .heldOutRefusal(stName, spec, stepSettings)
@@ -499,8 +503,10 @@ NULL
 
 ## A step runner for `.executePrefixTree()` that holds `leftName` out.
 .heldOutStepRunner <- function(leftName) {
-    function(x, verbName, stepSettings, fromLayer, outName,
-             allowInvalidOrder, seed, verbose = FALSE) {
+    function(
+        x, verbName, stepSettings, fromLayer, outName, allowInvalidOrder,
+        seed, verbose = FALSE
+    ) {
         .applyHeldOutStep(
             x, verbName, stepSettings, fromLayer, outName,
             allowInvalidOrder, seed, leftName
@@ -510,7 +516,8 @@ NULL
 
 ## TRUE when some step of the pipeline learns from one of `qcNames`, so its
 ## in-sample values of those QCs are not out of sample. "none" learns
-## nothing; a step whose fit set cannot be resolved counts as learning.
+## nothing; a step whose fit set cannot be resolved counts as learning. Only
+## the fit set is asked for, so MastroLab's warnings on it are not shown.
 .pipelineLearnsFrom <- function(entry, x, qcNames) {
     steps <- entry$pipeline$steps
     any(vapply(seq_along(steps), function(i) {
@@ -520,7 +527,10 @@ NULL
             return(FALSE)
         }
         fit <- tryCatch(
-            suppressWarnings(.heldOutFitNames(x, vNm, steps[[i]], spec)),
+            suppressWarnings(
+                .heldOutFitNames(x, vNm, steps[[i]], spec),
+                classes = "mastro_warning"
+            ),
             error = function(e) qcNames
         )
         any(qcNames %in% fit)
@@ -542,12 +552,13 @@ NULL
     )
 }
 
-## The verb warns when it runs; an unknown reference stops the step there.
+## Only the answer is asked for: a pipeline that uses labels is marked in the
+## result. An unknown reference stops the step when it runs.
 .normReferenceUsesLabels <- function(x, settings) {
     ref <- tryCatch(
         suppressWarnings(.resolveNormReference(
             x, settings$reference, settings$group, settings$qcSamples
-        )),
+        ), classes = "mastro_warning"),
         error = function(e) NULL
     )
     isTRUE(ref$usesLabels)
@@ -714,7 +725,7 @@ NULL
 
 ## The grid's simplest imputer, ordered as the imputation margin's baseline
 ## of step mode (`.simplestScoredImputer()`): lowest complexity tier, then
-## evidence grade, then min, halfMin, median, mean. Never "none" or a
+## evidence grade, then median, mean, min, halfMin. Never "none" or a
 ## baseline-only imputer. `NULL` when imputation does not vary or no
 ## pipeline imputes.
 .referenceImputer <- function(validEntries, verbs) {
@@ -1095,7 +1106,9 @@ NULL
     plan <- .planPipelineHoldoutQCs(
         entries, qcPos, sampleCtx, x, qcSamples, batchCol
     )
-    layerSpec <- .layerScaleSpec(x, layerRow$name)
+    layerSpec <- .layerScaleSpec(
+        x, layerRow$name, preserveNormalization = TRUE
+    )
     rawSub <- as.matrix(SummarizedExperiment::assay(x, layerRow$name))[
         actFeat, actSamp, drop = FALSE
     ]
@@ -1147,25 +1160,116 @@ NULL
     )
 }
 
+## Pair `(preLayer, postLayer)` spanning the normalizing step(s) between
+## `rootLayer` and `targetLayer`: `preLayer` is the parent of the earliest
+## normalizing step (`step == "normalization"` or `vsn`/`clr`/`alr`), and
+## `postLayer` is the latest normalizing step. Returns `NULL` when the lineage
+## has no normalizing step (implied normalization factor is zero).
+.normalizationSpan <- function(x, targetLayer, rootLayer) {
+    tbl <- .fullLayerTable(x)
+    chain <- character()
+    cur <- as.character(targetLayer)
+    repeat {
+        if (is.na(cur) || identical(cur, as.character(rootLayer))) {
+            break
+        }
+        if (!cur %in% tbl$name) {
+            break
+        }
+        chain <- c(cur, chain)
+        cur <- as.character(tbl$parent[match(cur, tbl$name)])
+    }
+    if (length(chain) == 0L) {
+        return(NULL)
+    }
+    rows <- tbl[match(chain, tbl$name), , drop = FALSE]
+    isNormTrans <- as.character(rows$step) == "transformation" &
+        as.character(rows$method) %in% c("vsn", "clr", "alr")
+    isNormStep <- as.character(rows$step) == "normalization" &
+        as.character(rows$method) != "none"
+    isNorm <- isNormStep | isNormTrans
+    hits <- which(isNorm)
+    if (length(hits) == 0L) {
+        return(NULL)
+    }
+    have <- SummarizedExperiment::assayNames(x)
+    preLay <- as.character(rows$parent[hits[1L]])
+    postLay <- as.character(rows$name[hits[length(hits)]])
+    if (!all(c(preLay, postLay) %in% have)) {
+        return(list(missing = TRUE))
+    }
+    list(preLayer = preLay, postLayer = postLay)
+}
+
+.leafStudyLog2 <- function(
+    curObj, layerName, ctx, fallbackMat = NULL, fallbackSpec = NULL
+) {
+    if (identical(layerName, ctx$layerName)) {
+        return(ctx$rawLog2[, ctx$studyPos, drop = FALSE])
+    }
+    if (!is.null(fallbackMat) && !is.null(fallbackSpec)) {
+        return(.toLog2Matrix(fallbackMat, fallbackSpec))
+    }
+    sp <- .layerScaleSpec(curObj, layerName, preserveNormalization = TRUE)
+    if (is.null(sp$toLinear)) {
+        return(NULL)
+    }
+    stAbs <- which(ctx$actSamp)[ctx$studyPos]
+    mat <- as.matrix(SummarizedExperiment::assay(curObj, layerName))[
+        ctx$actFeat, stAbs, drop = FALSE
+    ]
+    .toLog2Matrix(mat, sp)
+}
+
 ## Study-sample criteria of one leaf, on log2 of its linear values (one
 ## shared scale for scoring). Without an exact inverse they stay NA.
-.scoreLeafStudy <- function(mat, spec, ctx, out) {
+## Measured-factor agreement compares the pre-normalization layer against the
+## post-normalization layer so upstream drift or downstream batch removal is
+## not counted as sample normalization.
+.scoreLeafStudy <- function(
+    mat, spec, ctx, out, curObj = NULL, targetLayer = NULL
+) {
     if (is.null(spec$toLinear)) {
         return(out)
     }
-    stL2 <- .toLog2Matrix(mat[, ctx$studyPos, drop = FALSE], spec)
+    stMat <- mat[, ctx$studyPos, drop = FALSE]
+    stL2 <- .toLog2Matrix(stMat, spec)
     rle <- stL2 - MatrixGenerics::rowMedians(stL2, na.rm = TRUE)
     out$stRLE <- stats::sd(
         MatrixGenerics::colMedians(rle, na.rm = TRUE), na.rm = TRUE
     )
     if (!is.null(ctx$mfLog2)) {
-        estF <- MatrixGenerics::colMedians(
-            ctx$rawLog2[, ctx$studyPos, drop = FALSE] - stL2, na.rm = TRUE
-        )
-        ag <- .scoreMeasuredFactorAgreement(estF, ctx$mfLog2, ctx$stBoot)
-        out$mf <- ag$score
-        out$bMf <- ag$boot
-        out$estF <- estF
+        estF <- NULL
+        if (!is.null(curObj) && !is.null(targetLayer)) {
+            span <- .normalizationSpan(curObj, targetLayer, ctx$layerName)
+            if (is.null(span)) {
+                hasFin <- colSums(is.finite(stL2)) > 0L
+                estF <- ifelse(hasFin, 0, NA_real_)
+                names(estF) <- colnames(stL2)
+            } else if (!isTRUE(span$missing)) {
+                preL2 <- .leafStudyLog2(curObj, span$preLayer, ctx)
+                postL2 <- if (identical(span$postLayer, targetLayer)) {
+                    stL2
+                } else {
+                    .leafStudyLog2(curObj, span$postLayer, ctx)
+                }
+                if (!is.null(preL2) && !is.null(postL2)) {
+                    estF <- MatrixGenerics::colMedians(
+                        preL2 - postL2, na.rm = TRUE
+                    )
+                }
+            }
+        } else {
+            estF <- MatrixGenerics::colMedians(
+                ctx$rawLog2[, ctx$studyPos, drop = FALSE] - stL2, na.rm = TRUE
+            )
+        }
+        if (!is.null(estF)) {
+            ag <- .scoreMeasuredFactorAgreement(estF, ctx$mfLog2, ctx$stBoot)
+            out$mf <- ag$score
+            out$bMf <- ag$boot
+            out$estF <- estF
+        }
     }
     out
 }
@@ -1234,7 +1338,10 @@ NULL
         }
         cur <- as.character(row$parent)
     }
-    list(layer = cur, spec = .layerScaleSpec(x, cur))
+    list(
+        layer = cur,
+        spec = .layerScaleSpec(x, cur, preserveNormalization = TRUE)
+    )
 }
 
 ## Leaf callback of the joint mode (memory grows with the number of
@@ -1253,7 +1360,8 @@ NULL
             ctx$actFeat, ctx$actSamp, drop = FALSE
         ]
         out <- .scoreLeafStudy(
-            mat, target$spec, ctx, .emptyLeafScores(ctx$nB)
+            mat, target$spec, ctx, .emptyLeafScores(ctx$nB),
+            curObj = curObj, targetLayer = target$layer
         )
         evalNames <- colnames(curObj)[which(ctx$actSamp)[ctx$evalQCPos]]
         needsHoldout <- ctx$hasQCs &&
@@ -1374,8 +1482,9 @@ NULL
 ## QC: one held-out walk of their shared tree per evaluated QC (in
 ## parallel). The seeds depend only on the step's depth, so results do not
 ## depend on the pipelines' order or on the backend.
-.addHeldOutScores <- function(recs, entries, x, layerName, ctx, seed,
-                              BPPARAM) {
+.addHeldOutScores <- function(
+    recs, entries, x, layerName, ctx, seed, BPPARAM
+) {
     todo <- names(recs)[vapply(recs, function(r) {
         isTRUE(r$needsHoldout)
     }, logical(1))]
@@ -2036,8 +2145,9 @@ NULL
     )
 }
 
-.withholdHiddenRefSummary <- function(rule, margin, unitLabel,
-                                      staged = FALSE) {
+.withholdHiddenRefSummary <- function(
+    rule, margin, unitLabel, staged = FALSE
+) {
     uTxt <- if (nzchar(unitLabel)) paste0(" ", unitLabel) else ""
     notCheckedClause <- if (isTRUE(rule$notCheckedOnHalves)) {
         paste(
@@ -2081,9 +2191,9 @@ NULL
     ), collapse = " ")
 }
 
-.withholdHiddenRefRule <- function(rule, refId, margin, unitLabel,
-                                   halves = NULL, cols = NULL,
-                                   staged = FALSE) {
+.withholdHiddenRefRule <- function(
+    rule, refId, margin, unitLabel, halves = NULL, cols = NULL, staged = FALSE
+) {
     rule$suggested <- NA_character_
     rule$referenceOutsideGrid <- TRUE
     if (!is.null(halves) && !is.null(cols)) {
@@ -2110,11 +2220,12 @@ NULL
 
 .applyPipelineAxisOnce <- function(
     scores, boot, complexity, grades, eligible, refId, margin, unitLabel,
-    hiddenRef
+    hiddenRef, checkCT = TRUE
 ) {
     r <- .applySelectionRule(
         scores, boot, complexity, grades, eligible, baselineId = refId,
-        margin = margin, unitLabel = unitLabel, baselineIsNone = FALSE
+        margin = margin, unitLabel = unitLabel, baselineIsNone = FALSE,
+        cannotTellBaseline = isTRUE(checkCT) && !isTRUE(hiddenRef)
     )
     if (hiddenRef && isTRUE(r$ranked) && isTRUE(r$inTopGroup[[refId]])) {
         r$suggested <- NA_character_
@@ -2123,34 +2234,41 @@ NULL
     r
 }
 
+.finishPipelineNoHalves <- function(rule, refId, margin, unitLabel) {
+    if (isTRUE(rule$referenceOutsideGrid)) {
+        return(.withholdHiddenRefRule(rule, refId, margin, unitLabel))
+    }
+    rule
+}
+
 .selectPipelineAxes <- function(
     scores, bootScores, complexity, grades, eligible, refId, margin,
     unitLabel, mfWanted, hiddenRef
 ) {
-    one <- function(boot) {
+    one <- function(boot, checkCT = TRUE) {
         .applyPipelineAxisOnce(
             scores, boot, complexity, grades, eligible, refId, margin,
-            unitLabel, hiddenRef
+            unitLabel, hiddenRef, checkCT = checkCT
         )
     }
-    rule <- one(bootScores)
+    rule <- one(bootScores, checkCT = TRUE)
     if (!mfWanted || !isTRUE(rule$ranked)) {
-        if (isTRUE(rule$referenceOutsideGrid)) {
-            return(.withholdHiddenRefRule(rule, refId, margin, unitLabel))
-        }
-        return(rule)
+        return(.finishPipelineNoHalves(rule, refId, margin, unitLabel))
     }
     nCol <- if (is.matrix(bootScores)) ncol(bootScores) else 0L
     cols <- .resampleHalves(nCol)
     fmt <- list(unitLabel = unitLabel, conclude = TRUE, noneId = NULL)
     if (is.null(cols)) {
         rule <- .notCheckedOnHalves(rule, nCol, fmt)
-        if (isTRUE(rule$referenceOutsideGrid)) {
-            return(.withholdHiddenRefRule(rule, refId, margin, unitLabel))
-        }
+        return(.finishPipelineNoHalves(rule, refId, margin, unitLabel))
+    }
+    if (isTRUE(rule$cannotTell)) {
+        rule$candidateSet <- rule$topGroup
         return(rule)
     }
-    halves <- lapply(cols, function(cc) one(bootScores[, cc, drop = FALSE]))
+    halves <- lapply(cols, function(cc) {
+        one(bootScores[, cc, drop = FALSE], checkCT = FALSE)
+    })
     if (isTRUE(rule$referenceOutsideGrid)) {
         return(.withholdHiddenRefRule(
             rule, refId, margin, unitLabel, halves = halves, cols = cols
@@ -2223,12 +2341,15 @@ NULL
 ## eligibility restricted to Stage-1 survivors while keeping `refId` as the
 ## margin baseline even when `refId` did not pass Stage 1.
 .applyStagedAxesOnce <- function(
-    rms, bRms, mf, bMf, complexity, grades, eligible, refId, margin, hiddenRef
+    rms, bRms, mf, bMf, complexity, grades, eligible, refId, margin,
+    hiddenRef, checkCT = TRUE
 ) {
     ids <- names(rms)
+    ctBase <- isTRUE(checkCT) && !isTRUE(hiddenRef)
     rQ <- .applySelectionRule(
         rms, bRms, complexity, grades, eligible, baselineId = refId,
-        margin = margin, unitLabel = "% RSD", baselineIsNone = FALSE
+        margin = margin, unitLabel = "% RSD", baselineIsNone = FALSE,
+        cannotTellBaseline = ctBase
     )
     if (!isTRUE(rQ$ranked)) {
         rQ$stage1 <- rQ
@@ -2237,7 +2358,8 @@ NULL
     s1 <- stats::setNames(rQ$inTopGroup[ids] & eligible[ids], ids)
     rM <- .applySelectionRule(
         mf, bMf, complexity, grades, s1, baselineId = refId,
-        margin = margin, unitLabel = "log2 SD", baselineIsNone = FALSE
+        margin = margin, unitLabel = "log2 SD", baselineIsNone = FALSE,
+        cannotTellBaseline = ctBase
     )
     rM$stage1 <- rQ
     if (!isTRUE(rM$ranked)) {
@@ -2255,6 +2377,19 @@ NULL
     rM$diffFromBest[!passed1] <- NA_real_
     rM$ciLower[!passed1] <- NA_real_
     rM$ciUpper[!passed1] <- NA_real_
+    if (isTRUE(rQ$cannotTell) && identical(rM$suggested, refId)) {
+        rM$suggested <- NA_character_
+        rM$cannotTell <- TRUE
+        rM$summary <- sprintf(
+            paste(
+                "Top group within %d%% margin (%.3g log2 SD): %s.",
+                "No single pipeline is suggested: the Stage-1 QC comparison",
+                "cannot tell with these data (`suggested()` returns NULL)."
+            ),
+            round(100 * rM$margin), rM$marginAbs,
+            paste(rM$topGroup, collapse = ", ")
+        )
+    }
     if (hiddenRef && isTRUE(rM$inTopGroup[[refId]])) {
         rM$suggested <- NA_character_
         rM$referenceOutsideGrid <- TRUE
@@ -2298,13 +2433,14 @@ NULL
     rms, bRms, mf, bMf, complexity, grades, eligible, refId, margin,
     mfWanted, hiddenRef
 ) {
-    one <- function(cols) {
+    one <- function(cols, checkCT = TRUE) {
         .applyStagedAxesOnce(
             rms, .stagedBootSlice(bRms, cols), mf, .stagedBootSlice(bMf, cols),
-            complexity, grades, eligible, refId, margin, hiddenRef
+            complexity, grades, eligible, refId, margin, hiddenRef,
+            checkCT = checkCT
         )
     }
-    rule <- one(NULL)
+    rule <- one(NULL, checkCT = TRUE)
     if (!mfWanted || !isTRUE(rule$ranked)) {
         return(.finishStagedNoHalves(rule, refId, margin, stage2Prefix = TRUE))
     }
@@ -2315,7 +2451,11 @@ NULL
         rule <- .notCheckedOnHalves(rule, nCol, fmt)
         return(.finishStagedNoHalves(rule, refId, margin))
     }
-    halves <- lapply(cols, one)
+    if (isTRUE(rule$cannotTell)) {
+        rule$candidateSet <- rule$topGroup
+        return(.prependStagedLead(rule, margin, stage2Prefix = TRUE))
+    }
+    halves <- lapply(cols, one, checkCT = FALSE)
     if (isTRUE(rule$referenceOutsideGrid)) {
         return(.withholdHiddenRefRule(
             rule, refId, margin, "log2 SD", halves = halves, cols = cols,
@@ -2334,13 +2474,16 @@ NULL
         .halvesStoredSentence, .jointHalvesStoredSentence, rule$summary,
         fixed = TRUE
     )
-    jointNotChecked <- paste(
-        "Passing-set narrowing is also withheld (< 4 resamples), so all",
-        "eligible pipelines pass.", .jointNotCheckedReturnSentence
-    )
+    retRepl <- if (isTRUE(rule$notCheckedOnHalves)) {
+        paste(
+            "Passing-set narrowing is also withheld (< 4 resamples), so all",
+            "eligible pipelines pass.", .jointNotCheckedReturnSentence
+        )
+    } else {
+        .jointNotCheckedReturnSentence
+    }
     rule$summary <- sub(
-        .notCheckedReturnSentence, jointNotChecked,
-        rule$summary, fixed = TRUE
+        .notCheckedReturnSentence, retRepl, rule$summary, fixed = TRUE
     )
     rule
 }
@@ -2464,7 +2607,9 @@ NULL
     stats::setNames(vapply(entries, function(e) {
         st <- e$stepArgs$normalizeSamples
         !is.null(st) && .usesBenchmarkFactor(
-            as.character(st$method)[1L], st$factorColumn, measuredFactor
+            as.character(st$method)[1L], st$factorColumn, measuredFactor,
+            factorFeature = st$factorFeature,
+            alreadyApplied = isTRUE(st$alreadyApplied)
         )
     }, logical(1)), ids)
 }
@@ -2570,12 +2715,21 @@ NULL
 ## it beyond the margin. Not with imputation varied, and not under the drift
 ## check's gate when no pipeline of the grid is the reference ("none" not in
 ## the grid; `.noneOutsideGridNote()` says what that shows).
+.referenceBlocked <- function(sel, flags) {
+    if (is.null(flags$refId) || "imputation" %in% flags$varied) {
+        return(TRUE)
+    }
+    if (isTRUE(flags$refHidden) && !is.null(flags$driftGate)) {
+        return(TRUE)
+    }
+    isTRUE(sel$rule$referenceOutsideGrid) || isTRUE(sel$rule$cannotTell)
+}
+
 .referenceStaysIn <- function(sel, flags) {
-    hiddenUnderGate <- isTRUE(flags$refHidden) && !is.null(flags$driftGate)
-    !is.null(flags$refId) && !hiddenUnderGate &&
-        !isTRUE(sel$rule$referenceOutsideGrid) &&
-        isTRUE(sel$rule$inTopGroup[[flags$refId]]) &&
-        !"imputation" %in% flags$varied
+    if (.referenceBlocked(sel, flags)) {
+        return(FALSE)
+    }
+    isTRUE(sel$rule$inTopGroup[[flags$refId]])
 }
 
 .pipelineSummary <- function(sel, ident, ranked, passIds, flags) {
@@ -2608,10 +2762,11 @@ NULL
     )
 }
 
-.pipelineNotes <- function(recs, metas, goal,
-                           unimputed = rep(FALSE, length(recs)),
-                           selfRef = rep(FALSE, length(recs)),
-                           unknownStudyCurve = rep(FALSE, length(recs))) {
+.pipelineNotes <- function(
+    recs, metas, goal, unimputed = rep(FALSE, length(recs)),
+    selfRef = rep(FALSE, length(recs)),
+    unknownStudyCurve = rep(FALSE, length(recs))
+) {
     vapply(seq_along(recs), function(i) {
         hr <- recs[[i]]
         if (!identical(hr$status, "ok")) return(as.character(hr$reason))
@@ -3023,8 +3178,9 @@ NULL
 ## Downstream stage failures, non-invertible scales, and downstream holdout
 ## refusals never count as drift failures, and full-QC cohorts with zero
 ## `correctDrift` failures return `uncomparable = FALSE`.
-.pipelineDriftStatus <- function(x, entries, recs, ok, pIds, validMask,
-                                 validVaried, ctx) {
+.pipelineDriftStatus <- function(
+    x, entries, recs, ok, pIds, validMask, validVaried, ctx
+) {
     if (!"drift" %in% validVaried) {
         return(NULL)
     }
@@ -3058,8 +3214,7 @@ NULL
     hoVec <- vapply(infos, `[[`, logical(1), "holdoutRefused")
     sb <- .summarizeShortBatches(infos, x, ctx)
     list(
-        uncomparable = TRUE,
-        scored = dm$ids[comparable],
+        uncomparable = TRUE, scored = dm$ids[comparable],
         excluded = exclIds,
         statuses = stats::setNames(
             vapply(infos, `[[`, character(1), "status"), exclIds
@@ -3469,8 +3624,9 @@ NULL
     )
 }
 
-.pipelineTable <- function(entries, scored, metas, grades, sc, sel, gate,
-                           goal, suggestable) {
+.pipelineTable <- function(
+    entries, scored, metas, grades, sc, sel, gate, goal, suggestable
+) {
     pIds <- vapply(entries, `[[`, character(1), "id")
     recs <- scored$records[pIds]
     rc <- .pipelineRuleColumns(sel, pIds)
@@ -3505,8 +3661,7 @@ NULL
             ),
             sel$driftNotes[pIds]
         ),
-        row.names = NULL,
-        stringsAsFactors = FALSE
+        row.names = NULL, stringsAsFactors = FALSE
     )
     if (!is.null(rc$passedStage1)) {
         pos <- match("inTopGroup", colnames(tbl))
@@ -3592,8 +3747,9 @@ NULL
     ))
 }
 
-.pipelineDiagnostics <- function(entries, scored, flags, ident, ref, gate,
-                                 tbl, sel = NULL) {
+.pipelineDiagnostics <- function(
+    entries, scored, flags, ident, ref, gate, tbl, sel = NULL
+) {
     okMask <- tbl$status == "ok"
     totalSteps <- sum(vapply(entries[okMask], function(e) {
         length(e$pipeline$steps)
@@ -3647,8 +3803,9 @@ NULL
 ## drift check (`driftGateReason`); or, when the joint check declined for
 ## too few held-out QCs or uncomparable drift methods, that record and any
 ## `driftExclusion` details for `methodsText()`. Nothing on other routes.
-.driftGateDiagnostics <- function(driftGate, heldOutRecord = NULL,
-                                  driftExclusion = NULL) {
+.driftGateDiagnostics <- function(
+    driftGate, heldOutRecord = NULL, driftExclusion = NULL
+) {
     excl <- if (!is.null(driftExclusion)) {
         list(driftExclusion = driftExclusion)
     }
@@ -3693,8 +3850,9 @@ NULL
 ## Scores the candidates and, when it is not one of them, the reference
 ## (in its own tree, so the prefix-tree counts describe the candidates; its
 ## held-out runs share the candidates' tree).
-.scorePipelineGrid <- function(entries, ref, x, layerRow, ctx, seed,
-                               BPPARAM) {
+.scorePipelineGrid <- function(
+    entries, ref, x, layerRow, ctx, seed, BPPARAM
+) {
     scored <- .scoreFullTree(entries, x, layerRow$name, ctx, seed)
     allEntries <- entries
     recs <- scored$records
@@ -3717,8 +3875,9 @@ NULL
 }
 
 ## Stores the assessment and logs it.
-.storePipelineAssessment <- function(x, name, layerRow, scored, nPipes,
-                                     params, seed, verbose) {
+.storePipelineAssessment <- function(
+    x, name, layerRow, scored, nPipes, params, seed, verbose
+) {
     assessObj <- structure(
         c(
             list(

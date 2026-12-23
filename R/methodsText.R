@@ -894,6 +894,39 @@ NULL
     paste0(" ", paste(notes, collapse = " "))
 }
 
+.assessmentModeSuffix <- function(mode) {
+    if (!is.null(mode) && nzchar(mode)) sprintf(" (%s mode)", mode) else ""
+}
+
+.symmetryByGroupAssessmentNote <- function(aObj) {
+    sbg <- if (identical(aObj$step, "normalization")) {
+        aObj$diagnostics$symmetryByGroup
+    } else {
+        NULL
+    }
+    if (is.null(sbg)) {
+        return("")
+    }
+    gCol <- .orDefault(sbg$groupColumn, "group")
+    if (!nzchar(gCol)) {
+        gCol <- "group"
+    }
+    tailTxt <- paste(
+        "This label-using diagnostic was reported alongside the check",
+        "and did not enter candidate ranking."
+    )
+    if (isTRUE(sbg$strong)) {
+        modeTxt <- .assessmentModeSuffix(sbg$mode)
+        return(paste("", .symmetryByGroupHeadline(sbg, gCol, modeTxt), tailTxt))
+    }
+    bim <- sbg$bimodalShift
+    if (isTRUE(bim$detected)) {
+        bModeTxt <- .assessmentModeSuffix(bim$mode)
+        return(paste("", .bimodalShiftHeadline(bim, gCol, bModeTxt), tailTxt))
+    }
+    ""
+}
+
 .rankedVerbPhrase <- function(aObj) {
     if (isTRUE(aObj$diagnostics$stagedCriteria$applied)) {
         return(paste(
@@ -938,7 +971,8 @@ NULL
     extraNotes <- paste0(
         .specificGravityAssessmentNote(aObj),
         .withinBatchAssessmentNote(aObj),
-        .imputationAssessmentNote(aObj)
+        .imputationAssessmentNote(aObj),
+        .symmetryByGroupAssessmentNote(aObj)
     )
     if (!isTRUE(aObj$ranked)) {
         isGatedPipe <- identical(aObj$step, "pipelines") &&
@@ -1611,15 +1645,22 @@ NULL
 }
 
 .describeModelEntry <- function(me) {
-    parTxt <- .formatParams(me$parameters)
+    parTxt <- .formatParams(c(me$parameters, list(seed = me$seed)))
     dois <- character()
     if (me$verb %in% c("fitPLSDA", "fitOPLSDA")) {
         dois <- c("10.1021/acs.jproteome.5b00354", "10.1002/cem.1187")
     }
+    ## An embedding of PCA scores has no layer of its own; its parameters name
+    ## the scores.
+    from <- if (isTRUE(is.na(me$from))) {
+        ""
+    } else {
+        sprintf(" from layer \"%s\"", me$from)
+    }
     list(
         text = sprintf(
-            "`%s()` (\"%s\" from layer \"%s\"%s)", me$verb, me$output,
-            me$from, if (nzchar(parTxt)) paste0("; ", parTxt) else ""
+            "`%s()` (\"%s\"%s%s)", me$verb, me$output, from,
+            if (nzchar(parTxt)) paste0("; ", parTxt) else ""
         ),
         dois = dois,
         note = .cvAnovaWithheldNote(me)
@@ -1649,6 +1690,7 @@ NULL
 
 .detectionDois <- list(
     fisher = "10.2307/2340521", wilcoxon = "10.2307/3001968",
+    batch = "10.1111/j.2517-6161.1964.tb00564.x",
     count = c("10.2307/2531456", "10.1111/j.1467-9876.2005.00475.x"),
     filter = "10.1073/pnas.0914005107", draws = "10.2202/1544-6115.1585"
 )
@@ -1680,8 +1722,10 @@ NULL
     orList <- if (length(words) < 2L) {
         words
     } else {
-        paste(paste(words[-length(words)], collapse = ", "),
-              words[length(words)], sep = " or ")
+        paste(
+            paste(words[-length(words)], collapse = ", "),
+            words[length(words)], sep = " or "
+        )
     }
     sprintf(
         paste(
@@ -1746,9 +1790,21 @@ NULL
 ## How the p-values of one detection result were computed.
 .detectionTestText <- function(e) {
     d <- e$diagnostics
-    if (identical(e$method, "fisher")) {
+    if (identical(e$method, "fisher") && is.null(d$nBatches)) {
         return(sprintf(
             "Fisher's exact test (two-sided; doi:%s)", .detectionDois$fisher
+        ))
+    }
+    if (identical(e$method, "fisher")) {
+        return(sprintf(
+            paste(
+                "Fisher's exact test carried out within the %d batches of",
+                "`%s` (the detections in the first group summed over the",
+                "batches, the number of detecting samples held fixed in every",
+                "batch; two-sided; doi:%s; doi:%s)"
+            ),
+            as.integer(d$nBatches), d$batch,
+            .detectionDois$fisher, .detectionDois$batch
         ))
     }
     sprintf(
@@ -1814,10 +1870,14 @@ NULL
             .emptyGroupClause(nEmpty)
         ))
     }
+    inBatch <- !is.null(e$diagnostics$nBatches)
     head <- if (nEmpty == 0L) {
-        paste(
-            "those whose smallest possible p-value, given how many compared",
-            "samples detected them in total, was at most alpha."
+        sprintf(
+            paste(
+                "those whose smallest possible p-value, given how many",
+                "compared samples detected them %s, was at most alpha."
+            ),
+            if (inBatch) "in each batch" else "in total"
         )
     } else {
         sprintf(
@@ -1835,12 +1895,12 @@ NULL
             "Tarone's idea (doi:%s), which Gilbert used with the false",
             "discovery rate (doi:%s), both with a stricter threshold than",
             "this one; the rule is valid because it depends only on the",
-            "total number of samples with a peak, on which the exact test",
+            "total number of samples with a peak%s, on which the exact test",
             "conditions, so that it is independent of the test under the",
             "null hypothesis (doi:%s)."
         ),
         head, .detectionDois$count[1L], .detectionDois$count[2L],
-        .detectionDois$filter
+        if (inBatch) " in each batch" else "", .detectionDois$filter
     )
 }
 
@@ -1963,23 +2023,29 @@ NULL
 ## Every stored detection result of the log, one sentence group each, and
 ## the DOIs they cite.
 .describeDetectionResults <- function(provList) {
-    entries <- Filter(function(e) identical(e$verb, "testDetection"),
-                      provList)
+    entries <- Filter(
+        function(e) identical(e$verb, "testDetection"), provList
+    )
     if (length(entries) == 0L) {
         return(list(text = character(), dois = character()))
     }
     dois <- unlist(lapply(entries, function(e) {
-        adjDoi <- if (!is.null(e$parameters$adjustMethod) &&
-                          e$parameters$adjustMethod %in% c("BH", "fdr")) {
+        adjMethod <- e$parameters$adjustMethod
+        adjDoi <- if (!is.null(adjMethod) && adjMethod %in% c("BH", "fdr")) {
             "10.1111/j.2517-6161.1995.tb02031.x"
         }
         if (identical(e$method, "fisher")) {
-            c(.detectionDois$fisher, .detectionDois$count,
-              .detectionDois$filter, adjDoi)
+            c(
+                .detectionDois$fisher,
+                if (!is.null(e$diagnostics$nBatches)) .detectionDois$batch,
+                .detectionDois$count, .detectionDois$filter, adjDoi
+            )
         } else {
-            c(.detectionDois$wilcoxon,
-              if (!isTRUE(e$diagnostics$exact)) .detectionDois$draws,
-              adjDoi)
+            c(
+                .detectionDois$wilcoxon,
+                if (!isTRUE(e$diagnostics$exact)) .detectionDois$draws,
+                adjDoi
+            )
         }
     }))
     list(

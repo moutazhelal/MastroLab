@@ -27,7 +27,8 @@ correction run first: on `exampleData()`, `assessDrift()` suggests `"none"`
 quality-control metrics and
 filtering of noisy features on the drift-corrected layer, a log transformation
 (sample normalization is skipped here only to keep the walkthrough short), and
-a test of treated against control samples. These steps are an example, not a
+a test of treated against control samples with batch in the model, because the
+data have two batches. These steps are an example, not a
 recommendation; to choose methods with evidence, see
 [Choosing processing methods with evidence](choosing-methods-with-evidence.html).
 
@@ -46,7 +47,8 @@ ex <- qcMetrics(ex, from = "driftCorrected", verbose = FALSE)
 ex <- filterFeatures(ex, verbose = FALSE)
 ex <- transformValues(ex, method = "log", verbose = FALSE)
 ex <- testContrast(
-    ex, group = "group", contrast = c("treated", "control"), verbose = FALSE
+    ex, group = "group", contrast = c("treated", "control"),
+    covariates = "batch", verbose = FALSE
 )
 ```
 

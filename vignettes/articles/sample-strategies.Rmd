@@ -36,13 +36,13 @@ sample contexts, together with the single biggest trap to watch out for in each.
 
 | Sample type | Typical dilution swing | First-choice normalization | Drift / batch priority | Transformation & scaling | Watch out for |
 |---|---|---|---|---|---|
-| **Blood (plasma / serum)** | Small (~10–25%, homeostatically buffered) | `"pqn"` (default); compare `"mdfc"` in `assessRobustness()` if strongly asymmetric; `"bmis"` / `"nomis"` if multi-IS spiked | High on long LC-MS queues (`assessDrift()`, `covariates = "batch"`) | `"log"` or `"glog"`; `"pareto"` / `"auto"` for PCA/PLS-DA | Wide biological spread across patients (favors `"pqn"` over `"mdfc"`); hemolysis or mixed anticoagulants (EDTA vs. heparin) |
+| **Blood (plasma / serum)** | Small (~10–25%, homeostatically buffered) | `"pqn"` (default); see the notes on blood below if strongly asymmetric; `"bmis"` / `"nomis"` if multi-IS spiked | High on long LC-MS queues (`assessDrift()`, `covariates = "batch"`) | `"log"` or `"glog"`; `"pareto"` / `"auto"` for PCA/PLS-DA | Wide biological spread across patients (favors `"pqn"` over `"mdfc"`); hemolysis or mixed anticoagulants (EDTA vs. heparin) |
 | **Urine** | Extreme (5–20× hydration variation) | `"measuredFactor"` (`osmolality` or `specificGravity`), or `"pqn"` / `"mdfc"` if unmeasured | Moderate–high (`assessDrift()`, `covariates = "batch"`) | `"log"` or `"glog"`; `"pareto"` for PCA/OPLS-DA | Avoid `creatinine` when diet, renal function, sex, or muscle mass differs; very dilute samples can trigger median-intensity outlier flags |
 | **Tissue biopsies** (liver, brain, tumor, plant) | Moderate–large (wet/dry mass, water content, homogenization yield) | Pre-acquisition weight normalization + `"measuredFactor"` (`sampleWeight`, `proteinContent`, or `dnaContent`), or `"pqn"` / `"mdfc"` | Moderate–high (`assessDrift()`, `covariates = "batch"`) | `"log"` or `"glog"` | Recording whether weight normalization was already done before acquisition (`alreadyApplied = TRUE`) prevents normalizing twice |
-| **Cultured cells & organoids** | Moderate–large (cell count, harvest efficiency) | `"measuredFactor"` (`cellCount`, `dnaContent`, `proteinContent`), or `"pqn"` / `"mdfc"` | Often single-batch; check run-order drift if queue > 30 injections | `"log"` or `"glog"` | Strong pharmacological or genetic perturbations can push >30% of features in one direction; inspect PQN's symmetry-factor diagnostic (`plotSymmetry()`) and compare `"pqn"` against `"mdfc"` or `"measuredFactor"` |
+| **Cultured cells & organoids** | Moderate–large (cell count, harvest efficiency) | `"measuredFactor"` (`cellCount`, `dnaContent`, `proteinContent`), or `"pqn"` / `"mdfc"` | Often single-batch; check run-order drift if queue > 30 injections | `"log"` or `"glog"` | Strong pharmacological or genetic perturbations can push >30% of features in one direction; inspect PQN's symmetry-factor diagnostic (`plotSymmetry()`) and compare `"pqn"` against `"mdfc"` or `"measuredFactor"` (agreement of `"pqn"` and `"mdfc"` alone does not confirm a balanced change) |
 | **Lipidomics & targeted panels** | Varies; ionization depends strongly on lipid headgroup class | `"lipidClassIS"` (class-matched IS per ion mode), `"bmis"`, or `"nomis"` | High for long LC-MS lipid runs | `"log"` (preserves fold changes) | Every lipid class and ion mode needs matching internal standards in `altExp(x, "internal_standards")` |
 | **NMR spectral bins / integrals** | Moderate (biofluid dependent); quantitative, near-closed spectra | `"pqn"` (built for NMR; Dieterle et al., 2006) or `"clr"` for compositional views | Low drift; check batch alignment | `"glog"` or `"cubeRoot"` if negative baseline values exist; `"pareto"` for PCA/OPLS-DA | Negative baseline values break plain `log()`; spectral water suppression regions must be excluded upstream |
-| **Public / retrospective cohorts (no QCs or controls)** | Depends on matrix | `"pqn"` or `"mdfc"` with default `reference = "all"` (no QCs or control group required; blanks excluded automatically) | `covariates = "batch"` in `testContrast()`, or `"linear"` with `fitOn = "study"` if randomized | `"log"` or `"glog"` | Cannot rank drift on held-out QCs (and no QC-based transformation diagnostics); rely on `assessRobustness()` to verify findings across alternative pipelines |
+| **Public / retrospective cohorts (no QCs or controls)** | Depends on matrix | `"pqn"` or `"mdfc"` with default `reference = "all"` (no QCs or control group required; blanks and dilution QCs are left out) | `covariates = "batch"` in `testContrast()`, or `"linear"` with `fitOn = "study"` if randomized | `"log"` or `"glog"` | Cannot rank drift on held-out QCs (and no QC-based transformation diagnostics); rely on `assessRobustness()` to verify findings across alternative pipelines |
 
 ### Practical notes on each matrix
 
@@ -58,9 +58,11 @@ biological variance (age, BMI, diet, medication, disease heterogeneity) is wide.
 - Inspect MastroLab's sampling-aware symmetry-factor warning (Low et al.,
   2024), but do not switch methods on that warning alone. If an extreme
   perturbation (such as septic shock or high-dose drug exposure) drives strongly
-  unbalanced up- or down-regulation, inspect `plotSymmetry()` and
-  `plotDisagreement()` and compare `"pqn"` with `"mdfc"` in
-  `assessRobustness()`.
+  unbalanced up- or down-regulation, run `assessNormalization()`, inspect
+  `plotSymmetry()` and `plotDisagreement()`, and compare `"pqn"` with `"mdfc"` in
+  `assessRobustness()`. A disagreement between the two can reveal an unbalanced
+  change; their agreement does not confirm a balanced one, because both
+  methods rest on the assumption that most features are unchanged.
 - Keep batch as a covariate (`covariates = "batch"`) in `testContrast()`, and
   include clinical confounders (age, sex, BMI) in `covariates` whenever
   recorded.
@@ -99,9 +101,11 @@ much biological material entered the extraction tube.
   strong and asymmetric (many pathways depleted at once). Inspect PQN's
   symmetry factor (`plotSymmetry()`) and cross-method disagreement
   (`plotDisagreement()`): do not switch on a single warning alone, but when
-  asymmetric regulation is confirmed, compare `"pqn"` against `"mdfc"` in
-  `assessRobustness()` (provided the mode of log2 quotients is still formed by
-  unchanged features) or anchor to a measured cell or DNA count.
+  asymmetric regulation is confirmed, anchor to a measured cell or DNA count.
+  Comparing `"pqn"` against `"mdfc"` in `assessRobustness()` helps only as far
+  as the two disagree: `"mdfc"` is right when the mode of log2 quotients is
+  still formed by unchanged features, and the agreement of the two does not
+  show that it is.
 
 #### Lipidomics and targeted panels
 
@@ -123,8 +127,8 @@ PQN does not require pooled QCs or a healthy control group to build its
 reference spectrum.
 
 - Both `"pqn"` and `"mdfc"` default to `reference = "all"`, which computes the
-  per-feature median across all active non-blank samples. `processBlank` and
-  `solventBlank` injections are excluded from that reference.
+  per-feature median across all active samples except blanks (`processBlank`,
+  `solventBlank`) and dilution QCs.
 - Neither method uses group labels by default (`usesLabels = FALSE`), so both
   work on single-cohort longitudinal studies, dose-response series,
   unsupervised clustering studies, or public repository downloads with no QCs
@@ -145,9 +149,9 @@ negative (`ESI-`) modes. How you combine them depends on how they were run:
   `injectionOrder`, `batch`, and `sampleType`. Combine the two raw imports
   immediately with `combineIonModes(pos, neg)`. Most sample-level methods
   compute their factors separately per ion mode (`perIonMode = TRUE`): all
-  drift and batch corrections, every normalization except `"measuredFactor"`
-  and `"eigenMS"`, and the `"log"`, `"glog"`, `"vsn"`, `"clr"`, and `"alr"`
-  transformations; for these, ionization differences do not bleed across modes.
+  drift and batch corrections, every normalization except `"measuredFactor"`,
+  and the `"log"`, `"glog"`, `"vsn"`, `"clr"`, and `"alr"` transformations; for
+  these, ionization differences do not bleed across modes.
 - Separate positive and negative queues (two injections per sample): each mode
   has its own injection order, drift trajectory, and batch schedule. Run drift
   assessment and correction first, then QC filtering, batch correction,
@@ -181,9 +185,11 @@ both routes.
 ### Paired, longitudinal, and covariate designs
 
 When the same individuals are sampled before and after treatment (or across
-multiple timepoints), treat subject ID as a blocking factor (`block = "subject"`
-or `covariates = "subject"` in `testContrast()`). Ignoring pairing throws away
-statistical power by mixing large between-person variance into the error term.
+multiple timepoints), treat subject ID as a blocking factor: `block = "subject"`
+in `testContrast()`, or `covariates = "subject"` with the IDs stored as text or
+as a factor (IDs stored as numbers would enter as one linear trend). Ignoring
+pairing throws away statistical power by mixing large between-person variance
+into the error term.
 Note that for nested designs (subjects nested within groups) with fewer than 5
 between-subject residual degrees of freedom, the blocked `limma` test is
 anti-conservative and `testContrast()` warns accordingly.

@@ -24,10 +24,10 @@ quality-control samples.
 In the original study, Kirwan et al. (2013) used these data to characterize
 inter-batch variation across the eight DIMS batches and evaluate QC-RSC
 (quality-control robust spline correction) for reducing pooled-QC RSD across
-batches. Here we evaluate within-batch drift first, show how filtering on
-run-wide QC RSD before batch alignment discards over half of the features due
-to batch offsets alone, align the batches with `batchRatio` before QC
-filtering, and test cow versus sheep differences at the animal level.
+batches. Here we evaluate within-batch drift first, show that QC filtering
+before batch alignment keeps fewer than half as many features as the same
+filter after it, align the batches with `batchRatio` before QC filtering, and
+test cow versus sheep differences at the animal level.
 
 This website case study walks through a complete MastroLab multi-batch
 analysis on `MTBLS79`:
@@ -172,7 +172,7 @@ twice as many repeatable features as filtering before batch alignment (note
 that the post-`batchRatio` median `qcRSD` printed here is in-sample; use the
 held-out numbers from `assessBatch()` for out-of-sample QC improvement):
 
-```{r assess-mtbls79, fig.width = 6.8, fig.height = 4.2, fig.alt = c("Batch-correction held-out QC RSD comparison on MTBLS79 across none, batchRatio, and combat.", "Distribution of pooled-QC RSD across MTBLS79 features after batchRatio alignment with the QC threshold marked.")}
+```{r assess-mtbls79, fig.width = 6.8, fig.height = 4.2, fig.alt = c("Held-out QC RSD on MTBLS79 without batch correction and after batchRatio; combat has no score on this layer.", "Distribution of pooled-QC RSD across MTBLS79 features after batchRatio alignment with the QC threshold marked.")}
 if (hasPmp) {
     mt79 <- assessBatch(
         mt79,
@@ -292,9 +292,12 @@ expected 0.80–1.25 band across 1,878 finite quotients among the 1,947 active
 features) because most active
 features differ between cow and sheep cardiac tissue:
 PQN's mostly-unchanged assumption is anchored here only through the pooled-QC
-reference, so comparing `"pqn"` against `"mdfc"` in `assessRobustness()` checks
-whether the species contrast is sensitive to that assumption. Notice also that
-`K_eff` is near `1.00`, meaning all eight evaluated pipelines rank the features
+reference, so comparing `"pqn"` against `"mdfc"` in `assessRobustness()` shows
+whether the species contrast depends on the choice between the two. Their
+agreement does not confirm the assumption itself, which both methods share.
+Notice also that
+the median rank correlation between the pipelines is near `1.00`, meaning
+all eight evaluated pipelines rank the features
 similarly on this strong inter-species contrast (see
 `vignette("statistics-that-hold-up", package = "MastroLab")` for a cohort where
 defensible pipelines diverge sharply).

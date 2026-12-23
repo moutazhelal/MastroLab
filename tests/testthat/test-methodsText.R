@@ -596,3 +596,27 @@ test_that("methodsText output formats, printing and the shared phrase", {
         )
     )
 })
+
+test_that("the text names the seed of a model that has one", {
+    entry <- list(
+        verb = "fitPLSDA", output = "PLSDA", from = "imputed", seed = 3L,
+        parameters = list(nPerm = 200L), diagnostics = list()
+    )
+    expect_match(
+        MastroLab:::.describeModelEntry(entry)$text, "nPerm = 200, seed = 3",
+        fixed = TRUE
+    )
+    entry$seed <- NA_integer_
+    expect_no_match(MastroLab:::.describeModelEntry(entry)$text, "seed")
+    ## An embedding of PCA scores has no layer.
+    entry <- list(
+        verb = "embedUMAP", output = "UMAP", from = NA_character_, seed = 42L,
+        parameters = list(inputSource = "reducedDim:PCA[1:5]")
+    )
+    expect_identical(
+        MastroLab:::.describeModelEntry(entry)$text, paste(
+            "`embedUMAP()` (\"UMAP\"; inputSource = \"reducedDim:PCA[1:5]\",",
+            "seed = 42)"
+        )
+    )
+})

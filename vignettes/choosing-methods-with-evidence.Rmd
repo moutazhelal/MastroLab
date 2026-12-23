@@ -50,9 +50,12 @@ or assessment verb:
 ## The pipeline
 
 ```
-(with pooled QCs: assessDrift() -> correctDrift() -> qcMetrics(from = "driftCorrected") -> filterFeatures())
-qcMetrics() -> filterFeatures() -> assessNormalization() / assessTransformation() / assessPipelines()
-                                -> plotAssessmentDifferences() / reportAssessment() -> mastroPipeline() -> pretreat()
+(with pooled QCs: assessDrift() -> correctDrift()
+    -> qcMetrics(from = "driftCorrected") -> filterFeatures())
+qcMetrics() -> filterFeatures()
+    -> assessNormalization() / assessTransformation() / assessPipelines()
+    -> plotAssessmentDifferences() / reportAssessment()
+    -> mastroPipeline() -> pretreat()
 ```
 
 ## The data
@@ -76,7 +79,10 @@ without `candidates`, `assessDrift()` compares every registered drift method
 except `"tGAM"`, which is slow to refit and is compared when it is named in
 `candidates`:
 
-```{r load-data, fig.alt = "Run-order signal trajectory across pooled QCs and study samples by batch, inspected when assessDrift returns NA."}
+```{r load-data}
+#| fig.alt: >-
+#|   Run-order signal trajectory across pooled QCs and study samples by batch,
+#|   inspected when assessDrift returns NA.
 library(MastroLab)
 
 sim <- simulateMetabolomics(
@@ -105,7 +111,9 @@ sim <- filterFeatures(sim, verbose = FALSE)
 The warnings printed by `correctDrift(method = "loess")` above reflect the
 small QC count of this simulated cohort (five pooled QCs per batch): LOESS
 falls back from degree 2 to degree 1 and widens its span when fewer than six
-pooled QCs are observed in a batch, leaves sparse features with fewer than
+pooled QCs are observed in a batch, widens the span further for the few fits
+in which the observed QCs would otherwise amplify the noise of the QC
+measurements, leaves sparse features with fewer than
 three observed QCs in a batch uncorrected ("had no trend removed"), clamps
 study injections placed outside the first or last QC of a batch to the nearest
 boundary QC, and reports the same degree-1 fit on the ten spiked internal
@@ -137,7 +145,10 @@ assumption. `assessNormalization()` therefore withholds ranking
 when `measuredFactor = NULL` and reports Low et al.'s symmetry factor and
 cross-method disagreement (%):
 
-```{r assess-norm-unranked, fig.alt = "Symmetry factor plot from assessNormalization showing each study sample's symmetry factor against the balanced-regulation band."}
+```{r assess-norm-unranked}
+#| fig.alt: >-
+#|   Symmetry factor plot from assessNormalization showing each study sample's
+#|   symmetry factor against the balanced-regulation band.
 sim <- assessNormalization(
     sim,
     candidates = c("none", "totalSum", "median", "pqn", "mdfc"),
@@ -148,10 +159,10 @@ results(sim, "normNoFactor")$diagnostics$methodDisagreement$medianPct
 plotSymmetry(sim, "normNoFactor")
 ```
 
-The symmetry plot shows each study sample's symmetry factor under every
-candidate. `plotDisagreement()` draws how far the candidate methods disagree
-on each study sample's dilution factor; we keep it as an object and look at
-its data:
+The symmetry plot shows each study sample's pre-normalization symmetry factor
+against the balanced-regulation band. `plotDisagreement()` draws how far the
+candidate methods disagree on each study sample's dilution factor; we keep it
+as an object and look at its data:
 
 ```{r assess-norm-disagreement}
 pDisagreement <- plotDisagreement(sim, "normNoFactor")
@@ -170,18 +181,20 @@ head(plotData(pDisagreement))
 - `"mdfc"`, Grade C (Yu & Huan, 2022; Low et al., 2024), estimates each
   sample's dilution factor from the kernel-density mode of log2 quotients
   (`bw = 0.30`). Do not switch to `"mdfc"` on a symmetry warning alone: inspect
-  `plotSymmetry()` and `plotDisagreement()`, anchor to `"measuredFactor"` when
-  available, or compare `"pqn"` and `"mdfc"` in `assessRobustness()` (where
-  `"mdfc"` assumes the mode of log2 quotients is formed by unchanged features).
+  `plotSymmetry()` and `plotDisagreement()`, and anchor to `"measuredFactor"`
+  when available. In `assessRobustness()`, a disagreement between `"pqn"` and
+  `"mdfc"` can reveal an unbalanced change; their agreement does not confirm a
+  balanced one (`"mdfc"` assumes that the mode of log2 quotients is formed by
+  unchanged features).
 - `"measuredFactor"` is preferred when you measured physical dilution (e.g.,
   urine osmolality, specific gravity, dry weight, or cell count).
 - Neither `"pqn"` nor `"mdfc"` requires pooled QCs or a control group. By
   default (`reference = "all"`), MastroLab builds the reference spectrum from
-  all active non-blank samples (`processBlank` and `solventBlank` injections
-  are excluded so blank background does not distort the reference). Pass `reference = "pooledQC"`
-  when you have QCs and want a technical-only reference, or `reference = "study"`
-  for study samples only; naming a biological group level is allowed but flags
-  the layer as label-aware.
+  all active samples except blanks and dilution QCs, so that neither
+  background nor diluted samples distort the reference. Pass
+  `reference = "pooledQC"` when you have QCs and want a technical-only
+  reference, or `reference = "study"` for study samples only; naming a
+  biological group level is allowed but flags the layer as label-aware.
 
 When an external measurement such as urine `osmolality` is available, pass
 `measuredFactor = "osmolality"` to rank normalizers on centered log2 factor
@@ -189,7 +202,11 @@ agreement. Here `nBoot = 200L` is small to keep this page fast; an analysis
 uses the default (`10000L` when `measuredFactor` is supplied, `1000L`
 otherwise):
 
-```{r assess-norm-ranked, fig.alt = "Paired-bootstrap difference plot from assessNormalization comparing candidate normalization methods against the top method on measured osmolality agreement."}
+```{r assess-norm-ranked}
+#| fig.alt: >-
+#|   Paired-bootstrap difference plot from assessNormalization comparing
+#|   candidate normalization methods against the top method on measured
+#|   osmolality agreement.
 sim <- assessNormalization(
     sim,
     candidates = c("none", "totalSum", "median", "pqn", "mdfc"),
@@ -213,14 +230,22 @@ tutorial's default.
 `assessTransformation()` computes leave-one-QC-out cross-fitted Decile SD
 Dispersion (`decileSDCV`) across 10 raw-abundance deciles. Under the default
 `goal = "foldChange"`, it marks transforms that drop log fold-change units
-(`rankINT`, `boxCox`, `yeoJohnson`) as incompatible with fold changes.
+(`rankINT`, `boxCox`, `yeoJohnson`, `clr`, `alr`) as incompatible with fold
+changes.
 The transformation check shows these diagnostic numbers only and names no
 method (`suggested()` returns `NA`), so this workflow applies `"log"` as this
 tutorial's default.
 Likewise, `assessScaling()` reports diagnostic numbers only and names no method;
 `"pareto"` is applied below for multivariate analysis:
 
-```{r assess-transform-scaling, fig.alt = c("Mean-SD trend plot from assessTransformation comparing variance stabilization across candidate transformations.", "Assessment summary plot from assessScaling comparing scaling candidates on loading concentration (Gini) against PC1-PC2 variance explained.")}
+```{r assess-transform-scaling}
+#| fig.alt:
+#|   - >-
+#|     Mean-SD trend plot from assessTransformation comparing variance
+#|     stabilization across candidate transformations.
+#|   - >-
+#|     Assessment summary plot from assessScaling comparing scaling candidates
+#|     on loading concentration (Gini) against PC1-PC2 variance explained.
 normMethod <- suggested(sim, "assessNormalization")
 if (is.na(normMethod)) {
     normMethod <- "pqn"
@@ -265,10 +290,11 @@ layers(simScaled)
 
 `assessPipelines()` computes each shared upstream step once and assembles
 `$passingPipelines` for downstream multiverse robustness checks, plus an
-assessment summary via `reportAssessment()`. Without a `measuredFactor`, `assessPipelines()` gates pipelines by the drift
-check only and declines when fewer than 5 pooled QCs can be held out. Batch
-correction, transformation, and normalization without a measured factor are not
-gated and pass together as sources of sensitivity.
+assessment summary via `reportAssessment()`. Without a `measuredFactor`,
+`assessPipelines()` gates pipelines by the drift check only and declines when
+fewer than 5 pooled QCs can be held out. Batch correction, transformation, and
+normalization without a measured factor are not gated and pass together as
+sources of sensitivity.
 
 Here `measuredFactor = "osmolality"`
 gates the normalization stage: `"pqn"` beats `"mdfc"` on osmolality agreement
@@ -371,7 +397,8 @@ check). When PQN does raise a symmetry warning on your own data, inspect
   outside the expected symmetric band (at least `[0.80, 1.25]`) or disagreement
   exceeds ~15%, avoid `totalSum` and compare `"pqn"`, `"mdfc"`, or
   `"measuredFactor"` in `assessRobustness()` rather than switching methods on a
-  single warning.
+  single warning. Agreement of `"pqn"` and `"mdfc"` alone does not confirm a
+  balanced change.
 - In `plotMeanSD()`, a horizontal curve across deciles 1–10 confirms
   homoscedastic variance across low- and high-abundance features.
 
@@ -399,7 +426,8 @@ SHA-256 hash of the applied `mastroPipeline` (`pipelineOf(x)$hash`).
 - `plotRunOrder()`, `plotSymmetry()`, `plotDisagreement()`,
   `plotAssessmentDifferences()`
 - `plotMeanSD()`, `plotAssessmentSummary()`, `plotData()`
-- `normalizeSamples()`, `transformValues()`, `imputeMissing()`, `scaleFeatures()`
+- `normalizeSamples()`, `transformValues()`, `imputeMissing()`,
+  `scaleFeatures()`
 - `mastroPipeline()`, `pretreat()`, `pipelineOf()`, `layers()`
 
 ## References

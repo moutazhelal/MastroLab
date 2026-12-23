@@ -6,6 +6,12 @@ NULL
 
 .storeWholeResult <- function(x, name, value, verb, layer = NA_character_) {
     rec <- S4Vectors::metadata(x)$mastroRecord
+    ## An assessment stored again moves to the end, where `suggested()` and the
+    ## assessment figures look for the newest one. Other results keep their
+    ## place: `plotROC()` takes the first model.
+    if (inherits(value, "mastroAssessment")) {
+        rec$results[[name]] <- NULL
+    }
     rec$results[[name]] <- list(
         value = value,
         verb = as.character(verb),
@@ -186,6 +192,8 @@ NULL
 #' @inheritParams mastroParams
 #' @param name Optional character string naming one stored result to retrieve,
 #'     or `NULL` (default) to list all stored results.
+#' @param verbose Logical scalar accepted for API consistency across accessor
+#'     verbs; `results()` runs silently.
 #'
 #' @return When `name = NULL`, a summary `data.frame` of stored results. Its
 #'     columns are `name`, `kind`, `where`, and `sameSet`. When `name` is

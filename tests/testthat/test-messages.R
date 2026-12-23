@@ -94,3 +94,29 @@ test_that(".mastroWarn records what it showed for the step's log record", {
     MastroLab:::.resetWarningLog()
     expect_length(MastroLab:::.warningLog$messages, 0L)
 })
+
+test_that(".withoutWarning silences the named warning and no other", {
+    backend <- function() {
+        warning("2 variables will be removed")
+        warning("the fit did not converge")
+        "fit"
+    }
+    shown <- capture_warnings(
+        res <- MastroLab:::.withoutWarning(backend(), "will be removed")
+    )
+    expect_identical(shown, "the fit did not converge")
+    expect_identical(res, "fit")
+    ## The text is compared as it is written, not as a pattern.
+    expect_warning(
+        MastroLab:::.withoutWarning(warning("zXdelete"), "z.delete"),
+        "zXdelete"
+    )
+    ## The message can hold a name that is not valid in the session.
+    expect_silent(MastroLab:::.withoutWarning(
+        warning("variables will be removed: cr\xe8me"), "will be removed"
+    ))
+    expect_error(
+        MastroLab:::.withoutWarning(stop("backend failed"), "backend"),
+        "backend failed"
+    )
+})

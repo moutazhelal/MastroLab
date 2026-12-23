@@ -128,7 +128,8 @@ NULL
     } else {
         as.numeric(effectThreshold)
     }
-    ok <- tbl$status == "ok" & is.finite(tbl$pValue) & is.finite(tbl[[effCol]])
+    ok <- tbl$status %in% c("ok", "ciNotEstimable") &
+        is.finite(tbl$pValue) & is.finite(tbl[[effCol]])
     df <- as.data.frame(tbl[ok, , drop = FALSE])
     df$eff <- df[[effCol]]
     df$negLog10P <- -log10(pmax(df$pValue, 1e-300))
@@ -300,7 +301,8 @@ NULL
 #' ex <- normalizeSamples(exampleData(), method = "pqn", verbose = FALSE)
 #' ex <- transformValues(ex, method = "log", verbose = FALSE)
 #' ex <- testContrast(
-#'     ex, group = "group", contrast = c("treated", "control"), verbose = FALSE
+#'     ex, group = "group", contrast = c("treated", "control"),
+#'     covariates = "batch", verbose = FALSE
 #' )
 #' plotVolcano(ex)
 #' plotVolcano(ex, labels = 3, style = "journal", highlight = "M0001")
@@ -384,7 +386,8 @@ plotVolcano <- function(
     }
     effCol <- meta$effectColumn
     alphaUse <- if (is.null(alpha)) meta$alpha else alpha
-    ok <- tbl$status == "ok" & is.finite(tbl$pValue) & is.finite(tbl[[effCol]])
+    ok <- tbl$status %in% c("ok", "ciNotEstimable") &
+        is.finite(tbl$pValue) & is.finite(tbl[[effCol]])
     df <- as.data.frame(tbl[ok, , drop = FALSE])
     df$feature <- rownames(df)
     ord <- order(df$pValue)[seq_len(min(as.integer(topN), nrow(df)))]
@@ -467,7 +470,8 @@ plotVolcano <- function(
 #' ex <- normalizeSamples(exampleData(), method = "pqn", verbose = FALSE)
 #' ex <- transformValues(ex, method = "log", verbose = FALSE)
 #' ex <- testContrast(
-#'     ex, group = "group", contrast = c("treated", "control"), verbose = FALSE
+#'     ex, group = "group", contrast = c("treated", "control"),
+#'     covariates = "batch", verbose = FALSE
 #' )
 #' plotEffects(ex, topN = 10L)
 plotEffects <- function(
@@ -540,7 +544,8 @@ plotEffects <- function(
 #' ex <- normalizeSamples(exampleData(), method = "pqn", verbose = FALSE)
 #' ex <- transformValues(ex, method = "log", verbose = FALSE)
 #' ex <- testContrast(
-#'     ex, group = "group", contrast = c("treated", "control"), verbose = FALSE
+#'     ex, group = "group", contrast = c("treated", "control"),
+#'     covariates = "batch", verbose = FALSE
 #' )
 #' plotPValues(ex)
 plotPValues <- function(
@@ -554,7 +559,8 @@ plotPValues <- function(
     fo <- .figureOptions(environment())
     x <- .asMastro(x, requireRecord = FALSE)
     hit <- .resolveStoredContrastTbl(x, name)
-    ok <- hit$tbl$status == "ok" & is.finite(hit$tbl$pValue)
+    ok <- hit$tbl$status %in% c("ok", "ciNotEstimable") &
+        is.finite(hit$tbl$pValue)
     df <- data.frame(pValue = as.numeric(hit$tbl$pValue[ok]))
     ## Fixed bins from 0 to 1, never cut from the data's range: under a
     ## uniform null every bin of width w expects n * w p-values, here n / 20.

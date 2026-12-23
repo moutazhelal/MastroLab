@@ -27,6 +27,19 @@ in-depth tutorials that explain each step.
 | **5. Study without QCs or internal standards** | Study samples + `group` only | `checkData -> filterFeatures(useQCFlags = FALSE) -> pretreat(mdfc/pqn + log) -> testContrast -> assessRobustness` (impute only for PCA/PLS-DA) | [Preparing your data](preparing-your-data.html), [Missing values](missing-values.html) |
 | **6. Compositional / NMR spectral bins** | Constant-sum or closed intensity profiles | `transformValues("clr")` (or `normalizeSamples("pqn") + scaleFeatures("pareto")`) `-> fitPCA / fitOPLSDA` | [Validated multivariate models](validated-multivariate-models.html) |
 
+Designs 1 and 2 assume that the injection order is known. For a table with
+pooled QCs but no injection order, leave out `assessDrift()` and
+`correctDrift()`: two or more batches start at `correctBatch("batchRatio")` on
+the layer `"raw"`, and a single batch starts at `qcMetrics(from = "raw")`. The
+remaining steps stay the same. Drift that remains in the data raises the
+pooled-QC RSD, so fewer features may pass the filter than after a correction.
+
+When some features are missing in part of the samples, follow `testContrast()`
+with `testDetection()`, and give it `batch = "batch"` in a study with several
+batches. The first test compares amounts, the second how often a feature was
+detected in each group; the second also covers features that only a detection
+rule set aside (see [Two groups, no pooled QCs](two-groups-without-qcs.html)).
+
 ## Before you start
 
 Run `checkData(x)` on your imported `MastroExperiment` whenever you are unsure
@@ -77,7 +90,8 @@ within-batch drift first (`assessDrift()` and `correctDrift()`). Next, judge
 and filter noisy or blank-contaminated peaks on `"driftCorrected"` with
 `qcMetrics(from = "driftCorrected")` and `filterFeatures()`. Then normalize
 dilution (`pqn` or `mdfc`), log-transform, test declared contrasts, and check
-multiverse stability:
+multiverse stability. The example data come from two batches, so the test
+includes `covariates = "batch"`; a study with one batch leaves it out:
 
 ```{r recipe-untargeted}
 pipe1 <- mastroPipeline(
@@ -86,7 +100,8 @@ pipe1 <- mastroPipeline(
 )
 ex1 <- suppressWarnings(pretreat(exBase, pipe1, verbose = FALSE))
 ex1 <- suppressWarnings(testContrast(
-    ex1, group = "group", contrast = c("treated", "control"), verbose = FALSE
+    ex1, group = "group", contrast = c("treated", "control"),
+    covariates = "batch", verbose = FALSE
 ))
 head(results(ex1, "treated_vs_control")[, c("log2FC", "pValue", "adjPValue")], 3)
 ```
@@ -180,7 +195,9 @@ layers(simBatch)
 The warnings printed by `correctDrift(method = "loess")` above occur because
 each simulated batch holds only five pooled QCs: LOESS falls back from degree 2
 to degree 1 with a wider span when fewer than six pooled QCs are observed per
-batch. It also leaves sparse features with fewer than three observed QCs in a
+batch, and widens the span further for the few fits in which the observed QCs
+would otherwise amplify the noise of the QC measurements. It also leaves
+sparse features with fewer than three observed QCs in a
 batch uncorrected ("7 had no trend removed"), clamps injections outside the
 boundary QCs, and emits a matching notice when applying the same degree-1 LOESS
 fit to the four internal standards in `altExp(simBatch, "internal_standards")`.
@@ -201,7 +218,8 @@ pipe3 <- mastroPipeline(
 )
 ex3 <- suppressWarnings(pretreat(exBase, pipe3, verbose = FALSE))
 ex3 <- suppressWarnings(testContrast(
-    ex3, group = "group", contrast = c("treated", "control"), verbose = FALSE
+    ex3, group = "group", contrast = c("treated", "control"),
+    covariates = "batch", verbose = FALSE
 ))
 provenance(ex3)[, c("verb", "method", "from", "output")]
 ```
@@ -271,6 +289,7 @@ simNoQC <- suppressWarnings(assessRobustness(
     transformation = c("log", "glog"),
     group = "group",
     contrast = c("treated", "control"),
+    covariates = "batch",
     verbose = FALSE
 ))
 results(simNoQC, "robustness")$sentence

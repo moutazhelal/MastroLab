@@ -185,3 +185,25 @@ test_that("selection summary avoids zero absolute margin when none is best", {
     expect_match(sExplicitZero, "(margin = 0%)", fixed = TRUE)
     expect_no_match(sExplicitZero, "0 % RSD", fixed = TRUE)
 })
+
+test_that("an assessment that is run again is the newest one", {
+    store <- function(x, name, id) {
+        value <- structure(
+            list(suggested = id, step = "x"), class = "mastroAssessment"
+        )
+        MastroLab:::.storeWholeResult(x, name, value, verb = name)
+    }
+    ex <- store(exampleData(), "assessDrift", "linear")
+    ex <- store(ex, "assessNormalization", "none")
+    expect_identical(suggested(ex), "none")
+    ex <- store(ex, "assessDrift", "loess")
+    expect_identical(suggested(ex), "loess")
+    expect_identical(suggested(ex, "assessNormalization"), "none")
+    ## A model that is fitted again keeps its place: plotROC() takes the first.
+    fit <- function(x, name, value) {
+        MastroLab:::.storeWholeResult(x, name, list(value = value), "fitPLSDA")
+    }
+    ex <- fit(fit(fit(exampleData(), "one", 1), "two", 2), "one", 3)
+    expect_identical(results(ex)$name, c("one", "two"))
+    expect_identical(results(ex, "one")$value, 3)
+})

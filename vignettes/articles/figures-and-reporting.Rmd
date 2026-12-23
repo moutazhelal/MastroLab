@@ -59,6 +59,10 @@ assessDrift() -> correctDrift() -> qcMetrics(from = "driftCorrected")
 We run a short analysis on `exampleData()` (a simulated two-batch LC-MS dataset
 of 110 features across 32 injections with pooled QCs, dilution QCs, blanks, and
 two study groups of eight samples), so that there are stored results to draw.
+To keep this plotting walkthrough concise, it omits `assessBatch()` and
+`correctBatch()` (for multi-batch correction before `qcMetrics()`, see
+[Drift and batch correction](drift-and-batch-correction.html)) and accounts for
+the two batches in the test, with `covariates = "batch"`.
 On `exampleData()`, `assessDrift()` suggests `"none"` (if `suggested()` returns
 `NA` on another study, this tutorial applies `"loess"` as a stated default, not
 tested on those data; see
@@ -105,6 +109,7 @@ ex <- suppressWarnings(testContrast(
     ex,
     group = "group",
     contrast = c("treated", "control"),
+    covariates = "batch",
     verbose = FALSE
 ))
 ex <- imputeMissing(ex, method = "halfMin", verbose = FALSE)
@@ -117,6 +122,7 @@ ex <- suppressWarnings(assessRobustness(
     transformation = c("log", "glog"),
     group = "group",
     contrast = c("treated", "control"),
+    covariates = "batch",
     verbose = FALSE
 ))
 ```
@@ -340,17 +346,21 @@ patchwork::wrap_plots(p1, p2, p3, p4, nrow = 1)
 
 A lollipop's dot and a bar's rounded end are at the value, not beyond it.
 The rounded bar also prints its value. The four pipelines of this
-example find nearly the same features, so all cells have nearly the same
-color and the discs nearly the same size.
+example find nearly the same features, so the cells have nearly the same color
+and the discs nearly the same size.
 
 The last figure shows the volcano of step 1 in Ring, and one feature in
-both house styles:
+both house styles. The feature is the one with the smallest p-value among
+those with at least eight values in every group:
 
 ```{r house_values, fig.width = 10, fig.height = 4.2, fig.alt = "Volcano plot in the Ring style alongside single-feature group plots comparing the Mastro and Ring house styles."}
+res <- results(ex, "treated_vs_control")
+full <- res[which(res$nNumerator >= 8 & res$nDenominator >= 8), ]
+top8 <- rownames(full)[which.min(full$pValue)]
 p1 <- plotVolcano(ex, "treated_vs_control", style = "ring", subtitle = FALSE)
-p2 <- plotFeature(ex, result = "treated_vs_control", topN = 1L,
+p2 <- plotFeature(ex, result = "treated_vs_control", features = top8,
     title = "Mastro: median bar", subtitle = FALSE)
-p3 <- plotFeature(ex, result = "treated_vs_control", topN = 1L,
+p3 <- plotFeature(ex, result = "treated_vs_control", features = top8,
     style = "ring", title = "Ring: rain cloud", subtitle = FALSE)
 patchwork::wrap_plots(p1, p2, p3, widths = c(1.25, 1, 1))
 ```

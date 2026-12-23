@@ -800,6 +800,9 @@ NULL
         .probeLabelsHitPoints(lblDf, ptDf, tol)
 }
 
+## Closes a device and returns to the previous one. A device that could not
+## write its file is found by the check of that file, which stops with the
+## package's own error.
 .closeDeviceAndRestore <- function(devId, prevDev) {
     if (devId %in% grDevices::dev.list()) {
         suppressWarnings(grDevices::dev.off(which = devId))
@@ -817,6 +820,7 @@ NULL
     devId <- grDevices::dev.cur()
     on.exit(.closeDeviceAndRestore(devId, prevDev), add = TRUE)
     ok <- tryCatch({
+        ## Built to be measured: the warnings come when the plot is drawn.
         g <- grid::forceGrob(suppressWarnings(ggplot2::ggplotGrob(p)))
         cNodes <- .probeCollectNodes(grid::grobCoords(g, closed = TRUE))
         repNodes <- Filter(
@@ -840,14 +844,16 @@ NULL
 .probeScatterNameLayer <- function(
     df, xy, ids, lay, fo, vLines, hLines, xExpand, yExpand, wPt, hPt,
     xLimits = NULL, yLimits = NULL, skipRef = FALSE,
-    xlim = NULL, ylim = NULL
+    xlim = NULL, ylim = NULL, xExtra = NULL
 ) {
+    xFin <- if (!is.null(xExtra)) xExtra[is.finite(xExtra)] else numeric()
     p <- ggplot2::ggplot(
         df, ggplot2::aes(x = .data[[xy[1L]]], y = .data[[xy[2L]]])
     ) +
         .referenceLines(fo, h = if (length(hLines) > 0L) hLines,
                         v = if (length(vLines) > 0L) vLines) +
         ggplot2::geom_point(size = fo$sizes$point, na.rm = TRUE) +
+        (if (length(xFin) > 0L) ggplot2::expand_limits(x = xFin)) +
         lay +
         ggplot2::scale_x_continuous(
             limits = xLimits, expand = ggplot2::expansion(mult = xExpand)
@@ -1047,7 +1053,7 @@ NULL
                 spec$df, spec$xy, visIds, lay, foUse,
                 spec$vLines, spec$hLines, spec$xExpand, spec$yExpand, wPt, hPt,
                 xLimits = spec$xLimits, yLimits = spec$yLimits,
-                xlim = win$xlim, ylim = win$ylim
+                xlim = win$xlim, ylim = win$ylim, xExtra = spec$xExtra
             )) {
                 return(lay)
             }
@@ -1064,7 +1070,8 @@ NULL
             spec$df, spec$xy, visIds, lay, foUse,
             spec$vLines, spec$hLines, spec$xExpand, spec$yExpand, wPt, hPt,
             xLimits = spec$xLimits, yLimits = spec$yLimits,
-            skipRef = TRUE, xlim = win$xlim, ylim = win$ylim
+            skipRef = TRUE, xlim = win$xlim, ylim = win$ylim,
+            xExtra = spec$xExtra
         )) {
             return(lay)
         }
@@ -1577,8 +1584,9 @@ NULL
         .blockHeight(
             el("plot.subtitle"), .lineCount(plot$labels$subtitle), half
         )
-    xTitle <- .blockHeight(el("axis.title.x"), .lineCount(plot$labels$x),
-                           half / 2)
+    xTitle <- .blockHeight(
+        el("axis.title.x"), .lineCount(plot$labels$x), half / 2
+    )
     elX <- el("axis.text.x")
     xAx <- if (is.null(elX)) 0 else elX$size * 1.6 + 4
     pos <- thm$legend.position
@@ -1862,7 +1870,7 @@ ggplot_build.mastroPlot <- function(plot, ...) {
             copy <- sc$clone()
             copy$guide <- sc$mastroNarrowGuide
             copy$mastroNarrowGuide <- NULL
-            suppressMessages(scales$add(copy))
+            .replaceScale(scales, copy)
         }
     }
     pn$scales <- scales

@@ -341,6 +341,18 @@ test_that("rankINT says which features it could not rank", {
     )
 })
 
+test_that("VSN is silent on features missing in the calibrated samples", {
+    skip_if_not_installed("vsn")
+    mat <- fitOnToyData()$values
+    sub <- c(1L, 3L, 5L, 7L, 9L)
+    mat[1:2, -sub] <- NA_real_
+    expect_no_warning(res <- suppressMessages(
+        MastroLab:::.transVSN(mat, fitOn = sub)
+    ))
+    expect_true(all(is.na(res$values[1:2, -sub])))
+    expect_false(anyNA(res$values[-(1:2), ]))
+})
+
 test_that("VSN is fitted on fitOn and calibrates the others towards it", {
     skip_if_not_installed("vsn")
     d <- fitOnToyData()

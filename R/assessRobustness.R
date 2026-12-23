@@ -752,17 +752,20 @@ NULL
             rankCorMatrix = rMat
         ))
     }
+    ## A constant column has no rank correlation: NA, set below.
     rMat <- suppressWarnings(stats::cor(
         scoreMat, use = "pairwise.complete.obs", method = "spearman"
     ))
     if (!is.matrix(rMat)) {
-        rMat <- matrix(1, nrow = k, ncol = k)
+        rMat <- matrix(NA_real_, nrow = k, ncol = k)
     }
-    rMat[!is.finite(rMat)] <- 0
+    rMat[!is.finite(rMat)] <- NA_real_
     diag(rMat) <- 1
     colnames(rMat) <- nms
     rownames(rMat) <- nms
-    simMat <- pmax(rMat, 0)
+    simMat <- rMat
+    simMat[!is.finite(simMat)] <- 0
+    simMat <- pmax(simMat, 0)
     denom <- rowSums(simMat)
     rawW <- ifelse(denom > 0, 1 / denom, 1)
     wNorm <- rawW / sum(rawW)
@@ -803,6 +806,34 @@ NULL
         }
     }
     jMat
+}
+
+## Median pairwise agreement of the pipelines that ran, read from the stored
+## matrices: the Spearman rank correlation of their per-feature statistics
+## and the Jaccard index of their significant sets. `NA` with fewer than two
+## pipelines. Undefined pairwise correlations are stored as `NA` and ignored
+## in the median (`na.rm = TRUE`).
+.pipelineAgreement <- function(rankCorMatrix, jaccardMatrix = NULL) {
+    medOff <- function(m) {
+        if (!is.matrix(m) || ncol(m) < 2L) {
+            return(NA_real_)
+        }
+        stats::median(m[upper.tri(m)], na.rm = TRUE)
+    }
+    list(
+        medianRankCor = medOff(rankCorMatrix),
+        medianJaccard = medOff(jaccardMatrix)
+    )
+}
+
+## The agreement of the pipelines as text for `print()` and the plot
+## subtitles ("median rank correlation 0.97"); "" when it is undefined.
+.rankAgreementText <- function(robObj, prefix = "median rank correlation") {
+    agr <- .pipelineAgreement(robObj$rankCorMatrix)$medianRankCor
+    if (!is.finite(agr)) {
+        return("")
+    }
+    sprintf("%s %.2f", prefix, agr)
 }
 
 ## Bonferroni partial-conjunction p-value of Benjamini & Heller (2008,
@@ -910,8 +941,9 @@ NULL
 ## log-scale difference and the reference does not; then the set of the
 ## first pipeline with a log-scale difference is used ("log2FC" first when
 ## present).
-.commensurateEffectSet <- function(effCols, effScales, refId,
-                                   effKinds = NULL) {
+.commensurateEffectSet <- function(
+    effCols, effScales, refId, effKinds = NULL
+) {
     keys <- paste(effCols, effScales, sep = "|")
     if (!is.null(effKinds)) {
         keys <- paste(keys, effKinds[names(effCols)], sep = "|")
@@ -1267,15 +1299,38 @@ NULL
     }
     for (col in c(
         "propSig", "weightedPropSig", "signConsistency", "pcPValue",
-        "pcAdjPValue"
+        "pcAdjPValue", "vibrationRatio"
     )) {
-        df[[col]][lowMeas] <- NA_real_
+        if (col %in% names(df)) {
+            df[[col]][lowMeas] <- NA_real_
+        }
     }
     df$janusFlag[lowMeas] <- NA
     df$classification[lowMeas] <- "unassessable"
     df$status[zeroArm] <- "noMeasuredGroup"
     df$status[oneArm] <- "insufficientMeasuredSupport"
     df
+}
+
+.computeVibrationRatio <- function(
+    actF, lowMeas, isContrast, comm, mats, estComm, effSp
+) {
+    vibRatio <- rep(NA_real_, length(actF))
+    hasCi <- isTRUE(isContrast) && length(comm$ids) >= 2L &&
+        !is.null(mats$ciLow) && !is.null(mats$ciHigh)
+    if (!hasCi) {
+        return(vibRatio)
+    }
+    nCommFin <- MatrixGenerics::rowSums2(is.finite(estComm))
+    ciW <- mats$ciHigh[, comm$ids, drop = FALSE] -
+        mats$ciLow[, comm$ids, drop = FALSE]
+    ciW[!is.finite(ciW) | ciW <= 0] <- NA_real_
+    medCiW <- MatrixGenerics::rowMedians(ciW, na.rm = TRUE)
+    effRng <- effSp$max - effSp$min
+    okVib <- actF & !lowMeas & (nCommFin >= 2L) &
+        is.finite(effRng) & is.finite(medCiW) & (medCiW > 0)
+    vibRatio[okVib] <- effRng[okVib] / medCiW[okVib]
+    vibRatio
 }
 
 .buildRobustnessFeatureTable <- function(
@@ -1304,7 +1359,11 @@ NULL
     comm <- .commensurateEffectSet(
         mats$effectColumns, mats$effectScales, refId, mats$effectKinds
     )
-    effSp <- .computeRowSpreadSummary(mats$estimate[, comm$ids, drop = FALSE])
+    estComm <- mats$estimate[, comm$ids, drop = FALSE]
+    effSp <- .computeRowSpreadSummary(estComm)
+    vibRatio <- .computeVibrationRatio(
+        actF, lowMeas, isContrast, comm, mats, estComm, effSp
+    )
     statSp <- .computeRowSpreadSummary(mats$statistic)
     pForRank <- mats$pValue
     if (any(lowMeas)) {
@@ -1330,6 +1389,7 @@ NULL
         pcPValue = pcP, pcAdjPValue = pcAdj,
         medianEffect = effSp$median, iqrEffect = effSp$iqr,
         minEffect = effSp$min, maxEffect = effSp$max,
+        vibrationRatio = vibRatio,
         medianStat = statSp$median, iqrStat = statSp$iqr,
         minStat = statSp$min, maxStat = statSp$max,
         medianRank = rkSp$median, iqrRank = rkSp$iqr,
@@ -1483,8 +1543,11 @@ NULL
     yCent <- sweep(yMat, 2L, colMeans(yMat), "-")
     ssTot <- sum(yCent^2)
     if (ssTot <= 1e-15) {
+        nLv <- vapply(varied, function(v) {
+            length(unique(stageDf[[v]]))
+        }, integer(1))
         return(data.frame(
-            stage = varied, nLevels = integer(length(varied)),
+            stage = varied, nLevels = unname(nLv),
             eta2Percent = rep(0, length(varied)), stringsAsFactors = FALSE
         ))
     }
@@ -1585,6 +1648,7 @@ NULL
     }
     vecCor <- function(mat) {
         if (is.null(mat)) return(NULL)
+        ## A constant column has no rank correlation: NA.
         suppressWarnings(stats::cor(
             mat, use = "pairwise.complete.obs", method = "spearman"
         ))
@@ -2173,6 +2237,15 @@ NULL
     )
 }
 
+## The agreement of the pipelines inside the stored sentence.
+.sentenceAgreementText <- function(rankCorMatrix) {
+    agr <- .pipelineAgreement(rankCorMatrix)$medianRankCor
+    if (!is.finite(agr)) {
+        return("pairwise rank correlation not defined")
+    }
+    sprintf("median pairwise rank correlation of their statistics = %.2f", agr)
+}
+
 ## The stored summary sentence. It reports how many of the attempted
 ## pipelines ran, with the word of `.robustnessSetWord()` for the set.
 .formatRobustnessSentence <- function(
@@ -2212,13 +2285,16 @@ NULL
     paste0(
         sprintf(
             paste(
-                "%d of %d %s pipeline(s) ran (K_eff = %.2f%s%s). Across these,",
+                "%d of %d %s pipeline(s) ran (%s%s%s). Across these,",
                 "%d feature(s) were robust (%sthreshold >= %.0f%%%s); of %d",
                 "feature(s) significant under reference pipeline \"%s\", %d%s",
-                "remained robust."
+                "remained robust. Robust means agreement across these",
+                "pipelines on the same samples, not replication in other",
+                "samples."
             ),
             length(cr$allOkIds), cr$outcomes$nAttempted, setTxt,
-            cr$wInfo$kEffective, skipTxt, collTxt, nRob, wTxt, 100 * minProp,
+            .sentenceAgreementText(cr$wInfo$rankCorMatrix), skipTxt, collTxt,
+            nRob, wTxt, 100 * minProp,
             janTxt, nRef, cr$refId, nRefRob, pctRef
         ),
         .lowMeasuredSentenceText(featDf),
@@ -2228,14 +2304,14 @@ NULL
     )
 }
 
-.printStageVariance <- function(x) {
+.formatStageVarianceLines <- function(x) {
     if (nrow(x$stepVariance) == 0L) {
-        return(invisible(NULL))
+        return(character())
     }
     sv <- x$stepVariance
     topSt <- sv[sv$stage != "residualInteraction", , drop = FALSE]
     if (nrow(topSt) == 0L) {
-        return(invisible(NULL))
+        return(character())
     }
     sc <- x$stageCollinearity
     aliased <- if (!is.null(sc) && isTRUE(sc$collinear)) {
@@ -2252,13 +2328,14 @@ NULL
             sprintf("%s (NA)", topSt$stage)
         )
     )
-    cat("  Stage variance (eta^2):", paste(parts, collapse = ", "), "\n")
+    lines <- paste("  Stage variance (eta^2):", paste(parts, collapse = ", "))
     if (!is.null(sc) && isTRUE(sc$collinear)) {
-        cat(sprintf(
-            "  Stage collinearity: %s are aliased (marginal eta^2 is NA)\n",
+        lines <- c(lines, sprintf(
+            "  Stage collinearity: %s are aliased (marginal eta^2 is NA)",
             paste(sc$collinearStages, collapse = ", ")
         ))
     }
+    lines
 }
 
 .formatPrintPipelineCount <- function(x, nFail) {
@@ -2283,22 +2360,70 @@ NULL
     }
 }
 
-.printPcPValueNote <- function(x) {
+.formatPcPValueLine <- function(x) {
     if (!is.null(x$notAssessed) || !identical(x$analysis, "contrast")) {
-        return(invisible(NULL))
+        return(character())
     }
     kAll <- length(x$okPipelines)
     uReq <- max(1L, min(kAll, as.integer(ceiling(x$minProp * kAll))))
-    cat(sprintf(
+    sprintf(
         paste(
             "  pcAdjPValue tests an effect in the same direction in at least",
             "u of K pipelines (u = %d, K = %d); a \"janus\" feature has at",
             "least one significant pipeline in the opposite direction, so",
-            "filter on classification == \"robust\".\n"
+            "filter on classification == \"robust\"."
         ),
         uReq, kAll
-    ))
-    invisible(NULL)
+    )
+}
+
+## The line of `print()` on how far the pipelines agree; empty when fewer
+## than two distinct pipelines ran.
+.formatPipelineAgreementLine <- function(x) {
+    agr <- .pipelineAgreement(x$rankCorMatrix, x$jaccardMatrix)
+    if (!is.finite(agr$medianRankCor)) {
+        return(character())
+    }
+    zeroSigAll <- !is.null(x$matrices$adjPValue) &&
+        all(colSums(
+            !is.na(x$matrices$adjPValue) & x$matrices$adjPValue < x$alpha
+        ) == 0L)
+    jacTxt <- if (is.finite(agr$medianJaccard)) {
+        zeroNote <- if (isTRUE(zeroSigAll)) {
+            " (0 significant in all pipelines)"
+        } else {
+            ""
+        }
+        sprintf(
+            " | Jaccard of significant sets %.2f%s",
+            agr$medianJaccard, zeroNote
+        )
+    } else {
+        ""
+    }
+    sprintf(
+        paste0(
+            "  Agreement between pipelines (median over pairs): ",
+            "rank correlation %.2f%s"
+        ),
+        agr$medianRankCor, jacTxt
+    )
+}
+
+.formatVibrationLine <- function(x) {
+    if (!is.null(x$notAssessed) ||
+            !"vibrationRatio" %in% names(x$featureSummary)) {
+        return(character())
+    }
+    vr <- x$featureSummary$vibrationRatio
+    vr <- vr[is.finite(vr)]
+    if (length(vr) == 0L) {
+        return(character())
+    }
+    sprintf(
+        "  Effect vibration / CI width (median across features): %.2f",
+        stats::median(vr)
+    )
 }
 
 #' @export
@@ -2312,14 +2437,18 @@ print.mastroRobustness <- function(x, ...) {
     ))
     nFail <- if (is.null(x$failedPipelines)) 0L else nrow(x$failedPipelines)
     pipeTxt <- .formatPrintPipelineCount(x, nFail)
-    cat(sprintf(
-        "mastroRobustness: %s (%s via %s, %s, K_eff = %.2f)\n",
-        x$name, x$analysis, x$method, pipeTxt, x$kEffective
-    ))
+    lines <- sprintf(
+        "mastroRobustness: %s (%s via %s, %s)",
+        x$name, x$analysis, x$method, pipeTxt
+    )
+    lines <- c(lines, .formatPipelineAgreementLine(x))
     if (!is.null(x$notAssessed)) {
-        cat(
-            "  Robustness not assessed: one distinct analysis ran",
-            "(see `$notAssessed`).\n"
+        lines <- c(
+            lines,
+            paste(
+                "  Robustness not assessed: one distinct analysis ran",
+                "(see `$notAssessed`)."
+            )
         )
     } else {
         unassTxt <- if (clsTab[["unassessable"]] > 0L) {
@@ -2327,30 +2456,35 @@ print.mastroRobustness <- function(x, ...) {
         } else {
             ""
         }
-        cat(sprintf(
-            paste0(
-                "  Robust: %d | Pipeline-sensitive: %d | Janus: %d | ",
-                "Non-sig: %d%s\n"
+        lines <- c(
+            lines,
+            sprintf(
+                paste0(
+                    "  Robust: %d | Pipeline-sensitive: %d | Janus: %d | ",
+                    "Non-sig: %d%s"
+                ),
+                clsTab[["robust"]], clsTab[["pipelineSensitive"]],
+                clsTab[["janus"]], clsTab[["nonSignificant"]], unassTxt
             ),
-            clsTab[["robust"]], clsTab[["pipelineSensitive"]],
-            clsTab[["janus"]], clsTab[["nonSignificant"]], unassTxt
-        ))
-        .printPcPValueNote(x)
+            .formatVibrationLine(x),
+            .formatPcPValueLine(x)
+        )
     }
-    .printStageVariance(x)
+    lines <- c(lines, .formatStageVarianceLines(x))
     if (nFail > 0L) {
-        cat(sprintf(
-            "  Failed pipelines: %d (see `$failedPipelines`)\n", nFail
+        lines <- c(lines, sprintf(
+            "  Failed pipelines: %d (see `$failedPipelines`)", nFail
         ))
     }
     nWarn <- if (is.null(x$pipelineWarnings)) 0L else nrow(x$pipelineWarnings)
     if (nWarn > 0L) {
-        cat(sprintf(
-            "  Warnings inside pipelines: %d (see `$pipelineWarnings`)\n",
+        lines <- c(lines, sprintf(
+            "  Warnings inside pipelines: %d (see `$pipelineWarnings`)",
             nWarn
         ))
     }
-    cat("  Summary:", x$sentence, "\n")
+    lines <- c(lines, paste("  Summary:", x$sentence))
+    cat(paste0(lines, "\n"), sep = "")
     invisible(x)
 }
 
@@ -2537,9 +2671,11 @@ print.mastroRobustness <- function(x, ...) {
 .withoutRobustnessCall <- function(df) {
     for (col in c(
         "propSig", "weightedPropSig", "signConsistency", "pcPValue",
-        "pcAdjPValue"
+        "pcAdjPValue", "vibrationRatio"
     )) {
-        df[[col]] <- NA_real_
+        if (col %in% names(df)) {
+            df[[col]] <- NA_real_
+        }
     }
     df$janusFlag <- NA
     df$classification <- NA_character_
@@ -2591,6 +2727,10 @@ print.mastroRobustness <- function(x, ...) {
     stageCol <- .stageCollinearityRecord(stepVar)
     robIdx <- which(cr$featRes$df$classification == "robust")
     comm <- cr$featRes$commensurate
+    jacMat <- .computeJaccardMatrix(
+        cr$mats$adjPValue, cr$mats$statistic, cfg$alpha, cr$isContrast
+    )
+    agr <- .pipelineAgreement(cr$wInfo$rankCorMatrix, jacMat)
     core <- list(
         name = cfg$name, analysis = cfg$analysis, method = cfg$method,
         group = cfg$group, contrast = cfg$contrast,
@@ -2604,10 +2744,10 @@ print.mastroRobustness <- function(x, ...) {
         okPipelines = cr$okIds, weights = cr$wInfo$weights,
         kEffective = cr$wInfo$kEffective, stageDesign = stageDf,
         stepVariance = stepVar,
-        jaccardMatrix = .computeJaccardMatrix(
-            cr$mats$adjPValue, cr$mats$statistic, cfg$alpha, cr$isContrast
-        ),
+        jaccardMatrix = jacMat,
         rankCorMatrix = cr$wInfo$rankCorMatrix,
+        medianRankCor = agr$medianRankCor,
+        medianJaccard = agr$medianJaccard,
         leaveOneOut = .computeLeaveOneOutSummary(
             cr$mats, cr$scoreForCor,
             .activeFeatures(x) & !cr$featRes$lowMeas,
@@ -2781,6 +2921,13 @@ print.mastroRobustness <- function(x, ...) {
         x, cfg$name, robObj, verb = "assessRobustness", layer = cfg$layerName
     )
     .mastroInform(.cliLiteral(robObj$sentence), verbose = cfg$verbose)
+    if (length(cfg$covariates) > 0L) {
+        inModel <- .selectSampleMask(x, samples = cfg$samples)
+        covs <- SummarizedExperiment::colData(x)[
+            inModel, cfg$covariates, drop = FALSE
+        ]
+        .informCovariates(as.data.frame(covs, optional = TRUE), cfg$verbose)
+    }
     x <- .logRobustnessStep(x, robObj, cfg, pipeInfo)
     .warnCollapsedUnivariate(robObj)
     .warnCollinearStages(robObj)
@@ -2817,7 +2964,8 @@ print.mastroRobustness <- function(x, ...) {
 #' @details
 #' Per-feature columns in `results(x, paste0(name, "_features"))`.
 #' - `classification` and `status`: each feature is classed as `"robust"`
-#'   (significant with the same sign in at least `minProp` of pipelines),
+#'   (significant with the same sign in at least `minProp` of pipelines; see
+#'   "What a robust call means" below),
 #'   `"pipelineSensitive"` (significant in at least one pipeline but fewer than
 #'   `minProp`), `"janus"` (significant with opposite signs in different
 #'   pipelines), `"nonSignificant"` (significant in none), `"unassessable"`
@@ -2859,17 +3007,51 @@ print.mastroRobustness <- function(x, ...) {
 #'   `adjustMethod`. For a contrast, `pcAdjPValue` tests an effect in the same
 #'   direction in at least `u` of `K` pipelines. A feature classified as
 #'   `"janus"` has at least one significant pipeline in the opposite
-#'   direction, so filter on `classification == "robust"`.
-#' - Effect summaries (`medianEffect`, `iqrEffect`, `minEffect`, `maxEffect`)
-#'   cover pipelines on one scale. Those pipelines are listed in
-#'   `results(x, name)$commensuratePipelines`. Commensurate pipelines share
+#'   direction, so filter on `classification == "robust"`. Because the
+#'   Bonferroni multiplier `K - u + 1` grows linearly with `K` at fixed
+#'   `minProp`, adding many correlated pipelines makes `pcPValue` more
+#'   conservative even when the proportion of significant pipelines stays
+#'   unchanged.
+#' - Effect summaries (`medianEffect`, `iqrEffect`, `minEffect`, `maxEffect`,
+#'   `vibrationRatio`) cover pipelines on one scale. Those pipelines are listed
+#'   in `results(x, name)$commensuratePipelines`. Commensurate pipelines share
 #'   the same effect column, tested layer scale, transformation, recorded
-#'   log base, and log offset as the reference pipeline. Effects on different
-#'   scales or different log offsets are never pooled: for example
-#'   Hodges-Lehmann shifts (`hlShift`) of log2, log10 and glog layers, or
-#'   log2 layers with distinct offsets, stay apart.
+#'   log base, and log offset as the reference pipeline. If the effect of the
+#'   reference is not a difference of plain logarithms (for example after a
+#'   glog or cube-root transformation) but that of another pipeline is, they
+#'   share those of the first such pipeline instead (`"log2FC"` before other
+#'   log bases). Effects on different scales or different log offsets are never
+#'   pooled: for example Hodges-Lehmann shifts (`hlShift`) of log2, log10 and
+#'   glog layers, or log2 layers with distinct offsets, stay apart. For
+#'   contrasts with at least two commensurate pipelines, `vibrationRatio`
+#'   divides the cross-pipeline effect range (`maxEffect - minEffect`) by the
+#'   median per-pipeline 95% confidence-interval width, measuring specification
+#'   uncertainty directly against within-pipeline sampling uncertainty (smaller
+#'   than 1 means analytical variation is narrower than a typical confidence
+#'   interval).
+#'
+#' What a robust call means. A `"robust"` call states that the pipelines
+#' that ran agree on a feature. Every pipeline is run on the same samples, so
+#' the call is a sensitivity analysis of the processing choices (Steegen et
+#' al. 2016): it shows whether a finding depends on one of them. It does not
+#' measure sampling variation and is therefore no statement that the finding
+#' would be seen again in other samples, or on how likely it is to be true.
+#' A feature whose adjusted *p*-values lie close to `alpha` can change class
+#' between `"robust"` and `"pipelineSensitive"` although the pipelines rank
+#' it alike.
 #'
 #' Run-level outputs recorded in `results(x, name)`.
+#' - `rankCorMatrix`, `jaccardMatrix`, `medianRankCor`, and `medianJaccard`:
+#'   how far the pipelines that ran agree, pair by pair. `rankCorMatrix` holds
+#'   the Spearman rank correlation of their per-feature statistics (`NA` when
+#'   a pair's correlation is undefined), `jaccardMatrix` holds the Jaccard
+#'   index of their significant sets (features with their direction for a
+#'   contrast; `1.0` when both sets are empty), and `medianRankCor` /
+#'   `medianJaccard` store their off-diagonal medians. `print()` displays both
+#'   medians (noting when every pipeline had zero discoveries), and the stored
+#'   sentence reports the median rank correlation. The two can differ:
+#'   pipelines that rank the features alike can still return different lists,
+#'   because features near `alpha` fall on either side of it.
 #' - `pipelineTable`: one row per pipeline with `status` and `reason`.
 #'   Inherited provenance flags appear in `usesLabels` and `invalidOrder`. Every
 #'   pipeline is label-using when a filter chose the object's features with
@@ -2883,6 +3065,9 @@ print.mastroRobustness <- function(x, ...) {
 #'
 #' Pipelines that fail are reported in a warning and are not part of the
 #' shares; the stored sentence states how many of the attempted pipelines ran.
+#' Marginal Type-II `eta2Percent` shares in `stepVariance` are exact orthogonal
+#' decompositions on balanced factorial grids; on unbalanced custom pipeline
+#' sets the stage shares and `residualInteraction` need not sum to 100%.
 #' When custom pipelines vary two or more stages in lockstep (rank-deficient
 #' stage design), non-identifiable marginal Type-II shares in `stepVariance`
 #' are reported as `NA`, including `residualInteraction` when residual
@@ -2939,7 +3124,9 @@ print.mastroRobustness <- function(x, ...) {
 #'     rank-based tests, use `"wilcoxon"` (for `"contrast"`) or `"kruskal"`
 #'     (for `"anova"`).
 #' @param covariates Optional character vector of covariate columns in
-#'     `colData(x)` adjusted jointly when `method = "limma"`.
+#'     `colData(x)` adjusted jointly when `method = "limma"`. Include `"batch"`
+#'     when the samples come from several batches. Numbers, dates and text enter
+#'     the model as described in `?testContrast`.
 #' @param block Optional subject/blocking column in `colData(x)`.
 #' @param pipelines Optional list of `>= 2` `mastroPipeline` objects. When
 #'     `NULL` and no stage candidate vectors are given, reads
@@ -2968,7 +3155,18 @@ print.mastroRobustness <- function(x, ...) {
 #'     identical clones and `G` for `G` uncorrelated clone blocks. It equals
 #'     `K` when all off-diagonal sample correlations are <= 0 (the
 #'     large-feature limit for independent pipelines, whereas positive
-#'     finite-sample correlation noise yields values below `K`).
+#'     finite-sample correlation noise yields values below `K`). With `K`
+#'     pipelines of mean pairwise similarity `s` it is about
+#'     `K / (1 + (K - 1) * s)`, which stays close to 1 whenever the pipelines
+#'     rank the features alike (1.04 for 48 pipelines at a similarity of
+#'     0.96). It is
+#'     stored with the weights and is not a summary of how much the pipelines
+#'     differ; read `rankCorMatrix` and `jaccardMatrix` for that. Because
+#'     inverse-similarity weights down-weight clusters of concordant pipelines,
+#'     a single aberrant or poorly calibrated pipeline that disagrees with the
+#'     rest receives the largest weight; keep `useWeights = FALSE` as the
+#'     primary summary and inspect `weights` and `rankCorMatrix` whenever
+#'     enabling `useWeights = TRUE`.
 #' @param trend,robust Logical scalars forwarded to `limma::eBayes()` (`TRUE` by
 #'     default).
 #' @param adjustMethod Multiple-testing procedure (`"BH"` by default).
@@ -3029,6 +3227,7 @@ print.mastroRobustness <- function(x, ...) {
 #'     ex,
 #'     group = "group",
 #'     contrast = c("treated", "control"),
+#'     covariates = "batch",
 #'     normalization = c("pqn", "mdfc"),
 #'     transformation = c("log", "glog"),
 #'     verbose = FALSE
@@ -3076,6 +3275,12 @@ assessRobustness <- function(
         .executePrefixTree(
             x, layerRow$name, pipeInfo$validEntries, 1L, leafCb, seed
         )
+    )
+    ids <- colnames(x)[.selectSampleMask(x, samples = samples)]
+    grp <- as.character(SummarizedExperiment::colData(x)[ids, group])
+    compared <- if (is.null(contrast)) ids else ids[grp %in% unlist(contrast)]
+    .informBatchLeftOut(
+        x, ids, grp, compared, group, covariates, block, method, verbose
     )
     .finalizeRobustnessOutputs(x, cfg, pipeInfo, treeRes)
 }

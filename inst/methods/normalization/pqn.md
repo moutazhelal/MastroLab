@@ -6,11 +6,11 @@ Divides each sample by the median quotient of its feature intensities relative t
 
 ## When to use it, and when not
 
-Default normalizer for biofluids, plasma, serum, urine and extracts when `>= 20` active features per ion mode are measured and most features are not unidirectionally regulated. Needs neither pooled QCs nor a control group: the default `reference = "all"` builds the reference spectrum from all active non-blank samples (or pass `reference = "pooledQC"` or `"study"`). If the sampling-aware symmetry-factor diagnostic warns, do not switch methods on that warning alone; inspect with `assessNormalization()` and `plotSymmetry()`, use `measuredFactor` when physiological dilution is measured, or compare `"pqn"` against `"mdfc"` in `assessRobustness()`.
+Default normalizer for biofluids, plasma, serum, urine and extracts when `>= 20` active features per ion mode are measured and most features are not unidirectionally regulated. Needs neither pooled QCs nor a control group: the default `reference = "all"` builds the reference spectrum from all active samples except blanks and dilution QCs (or pass `reference = "pooledQC"` or `"study"`). If the sampling-aware symmetry-factor diagnostic warns, do not switch methods on that warning alone; inspect with `assessNormalization()` and `plotSymmetry()`, and use `measuredFactor` when physiological dilution is measured. In `assessRobustness()`, a disagreement between `"pqn"` and `"mdfc"` can reveal an unbalanced change; their agreement does not confirm a balanced one, because both methods rest on the assumption that most features are unchanged.
 
 ## How it works
 
-Separately per ion mode, computes the reference spectrum `r_i = median(X[i, fitOn])` (excluding `processBlank` and `solventBlank` under the default `reference = "all"`). From per-feature quotients `q_ij = X_ij / r_i`, it takes sample dilution factor `f_j = median_i(q_ij)` and sets `X'_ij = X_ij / f_j` (subtraction on log scale). Requires at least 20 active features per ion mode (including inside `featureSubset`). The per-sample usable quotient counts are recorded in `provenance(x)` (`quotientSupport`), printed when `verbose = TRUE`, and any sample with fewer than 5 valid quotients is named in a warning.
+Separately per ion mode, computes the reference spectrum `r_i = median(X[i, fitOn])` (excluding `processBlank`, `solventBlank`, and `dilutionQC` samples under the default `reference = "all"`). From per-feature quotients `q_ij = X_ij / r_i`, it takes sample dilution factor `f_j = median_i(q_ij)` and sets `X'_ij = X_ij / f_j` (subtraction on log scale). Requires at least 20 active features per ion mode (including inside `featureSubset`). The per-sample usable quotient counts are recorded in `provenance(x)` (`quotientSupport`), printed when `verbose = TRUE`, and any sample with fewer than 5 valid quotients is named in a warning.
 
 ## Assumptions
 
@@ -33,7 +33,7 @@ Separately per ion mode, computes the reference spectrum `r_i = median(X[i, fitO
 
 ## Where it goes in a pipeline
 
-Run before `imputeMissing()` and `scaleFeatures()`. Accepts `"linear"` or `"log"` layers: the linear and zero-offset log forms agree when each median is taken over an odd count of values and differ slightly when an even count averages two middle values on the linear vs log scale (on `exampleData()`, up to 0.0122 log2 for `mdfc` with `reference = "pooledQC"`, 0.0075 for `median`, and 0.0067 for `pqn` with `reference = "pooledQC"`), or at low intensities when a nonzero log offset was used.
+Run before `imputeMissing()` and `scaleFeatures()`. Accepts `"linear"` or `"log"` layers: the linear and zero-offset log forms agree when each median is taken over an odd count of values and differ slightly when an even count averages two middle values on the linear vs log scale (on `exampleData()`, up to 0.0122 log2 for `mdfc` with `reference = "pooledQC"`, 0.0167 for `median`, and 0.0067 for `pqn` with `reference = "pooledQC"`), or at low intensities when a nonzero log offset was used.
 
 ## Internal standards
 

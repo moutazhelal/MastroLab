@@ -20,8 +20,9 @@ size for every figure of your R session.
 
 Any MastroLab plot will do. This guide uses a volcano plot of the simulated
 example data: the values are log-transformed, then treated samples are compared
-with control samples (QC filtering and sample normalization are skipped here
-only to keep the figure-sizing script minimal). Log transformation is the
+with control samples, with batch in the model (QC filtering and sample
+normalization are skipped here only to keep the figure-sizing script minimal).
+Log transformation is the
 default of this tutorial; see [Getting started](getting-started.html). To
 inspect transformation diagnostics alongside normalization and pipeline checks,
 see
@@ -32,7 +33,8 @@ suppressPackageStartupMessages(library(MastroLab))
 
 ex <- transformValues(exampleData(), method = "log", verbose = FALSE)
 ex <- testContrast(
-    ex, group = "group", contrast = c("treated", "control"), verbose = FALSE
+    ex, group = "group", contrast = c("treated", "control"),
+    covariates = "batch", verbose = FALSE
 )
 p <- plotVolcano(ex)
 p
@@ -72,9 +74,11 @@ the resolution (dpi) come from the preset too.
 
 ## 3. Save it as a PDF and as a TIFF
 
-`saveFigure()` takes the size of the file from `spec`, and the file type from
-the end of the file name. The files go to a temporary folder here; give a
-path of your own instead.
+`saveFigure()` takes the width of the file from `spec`, and the file type from
+the end of the file name. The height comes from `spec` too, except for a plot
+with a square panel, such as this volcano: there it is raised until the panel
+fills the column, unless you give `height` or `aspectRatio` in `figureSpec()`.
+The files go to a temporary folder here; give a path of your own instead.
 
 ```{r save-files}
 pdfFile <- file.path(tempdir(), "volcano-nature.pdf")

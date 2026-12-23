@@ -50,7 +50,17 @@ Hodges--Lehmann shift.
 
 \item{covariates}{Optional character vector of covariate column names in
 \code{colData(x)} (e.g. \code{c("batch", "age")}), adjusted jointly when
-\code{method = "limma"}.}
+\code{method = "limma"}. Include \code{"batch"} when the samples come from several
+batches, also after \code{correctBatch()}: a difference that remains between
+the batches otherwise counts as a group difference where the groups are
+uneven over the batches. A message says so when \code{"batch"} is left out.
+The column \code{batch}, text, factors and logical values enter as
+categories, so a date stored as text gets one effect per day. Any other
+number, a date (\code{Date}) or a time (\code{POSIXct}) enters as one linear trend,
+whatever its unit or starting point. Numbered categories, such as plates
+1, 2, and 3, therefore need \code{factor()}. A date written as a number such
+as \code{20250301} jumps at the end of a month: convert it first, with
+\code{as.Date(as.character(x$date), "\%Y\%m\%d")}.}
 
 \item{block}{Optional character string naming a subject or pairing column in
 \code{colData(x)}. Uses \code{limma::duplicateCorrelation()} for \code{"limma"}, and
@@ -65,7 +75,10 @@ anti-conservative and advises averaging technical replicates per subject
 first (e.g. \code{t(rowsum(t(mat), subject) / as.numeric(table(subject)))}).
 Paired contrasts require at least 3 complete pairs per feature (features
 with \verb{< 3} complete pairs receive \code{status = "insufficientN"} and
-\code{pValue = NA}, with pair counts stored in \code{nCompletePairs}).}
+\code{pValue = NA}, with pair counts stored in \code{nCompletePairs}). With
+\code{method = "limma"} and at least 2 unpaired subjects in each group, the
+unpaired samples support the comparison as well: this rule does not
+apply, and the table has no column \code{nCompletePairs}.}
 
 \item{from}{Optional layer name in \code{layers(x)}. When \code{NULL} (default), steps
 back past feature scaling and, when imputation was the last non-scaling
@@ -106,8 +119,9 @@ contrast stored in \code{rowData(x)$mastroResults} (inspectable via
 effect, its confidence interval (\code{ciLow}, \code{ciHigh}), the confidence
 level that interval achieves (\code{ciLevel}), the statistic, the raw and
 adjusted p-values, group sizes (\code{nNumerator}, \code{nDenominator}; paired
-contrasts add \code{nCompletePairs}), the count of compared cells recorded
-above the upper limit of quantification (\code{nAboveLOQ}), and a \code{status}.
+contrasts add \code{nCompletePairs}, with the exception named under \code{block}),
+the count of compared cells recorded above the upper limit of
+quantification (\code{nAboveLOQ}), and a \code{status}.
 When the tested layer carries imputed
 values, \code{nNumerator} and \code{nDenominator} count filled cells alongside the
 original measured counts (\code{nMeasuredNumerator}, \code{nMeasuredDenominator}),
@@ -244,10 +258,12 @@ observations receive their exact conditional p-value (\code{status = "ok"});
 \code{status = "zeroVariance"} applies only when all observations across both
 groups are equal (or, paired, all differences are zero). \code{"notEstimable"}
 marks a feature whose observed missingness confounds the requested contrast
-with covariates (linearly non-estimable on its observed design).
-\code{"ciNotEstimable"} marks a feature whose interval failed to compute
-although its p-value did not. None of these enter the multiple-testing
-family.
+with covariates (linearly non-estimable on its observed design). Neither
+\code{"insufficientN"}, \code{"zeroVariance"}, nor \code{"notEstimable"} enters the
+multiple-testing family. \code{"ciNotEstimable"} marks a feature whose confidence
+interval failed to compute although its p-value is finite; its bounds and
+\code{ciLevel} stay \code{NA} while its finite p-value still enters multiple-testing
+adjustment.
 }
 
 \section{What it needs}{
@@ -263,7 +279,8 @@ per group) and at least one estimable active feature.
 ex <- normalizeSamples(exampleData(), method = "pqn", verbose = FALSE)
 ex <- transformValues(ex, method = "log", verbose = FALSE)
 ex <- testContrast(
-    ex, group = "group", contrast = c("treated", "control"), verbose = FALSE
+    ex, group = "group", contrast = c("treated", "control"),
+    covariates = "batch", verbose = FALSE
 )
 head(results(ex, "treated_vs_control"))
 }

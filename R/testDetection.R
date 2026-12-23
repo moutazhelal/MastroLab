@@ -110,6 +110,117 @@ NULL
     !is.na(minP) & minP <= alpha * .detectionRelErr
 }
 
+## ---- Fisher's exact test within batches -----------------------------------
+
+## With several batches the two groups are compared inside each batch: every
+## batch gives one 2 x 2 table, the number of its samples that detect the
+## feature is held fixed, and the statistic is the number of detections in
+## the numerator group summed over the batches. Under the null hypothesis it
+## follows the convolution of the hypergeometric distributions of the
+## batches (Birch 1964, doi:10.1111/j.2517-6161.1964.tb00564.x); the p-value
+## is the sum over the totals at most as likely as the observed one, as
+## `stats::mantelhaen.test(exact = TRUE)` computes it. With one batch it is
+## Fisher's exact test. A batch that holds one group only has one possible
+## table and adds nothing. Assumes independent samples.
+
+## The samples of the numerator (`m`) and the denominator group (`n`) in
+## every batch and, as matrices of features by batches, the detections in the
+## numerator group (`k`) and in both groups (`nDet`).
+.detectionBatchCounts <- function(det, inNum, batch) {
+    count <- function(cols) {
+        out <- vapply(levels(batch), function(b) {
+            as.integer(MatrixGenerics::rowSums2(
+                det[, cols & batch == b, drop = FALSE]
+            ))
+        }, integer(nrow(det)))
+        matrix(out, nrow = nrow(det))
+    }
+    list(
+        m = as.integer(table(batch[inNum])),
+        n = as.integer(table(batch[!inNum])),
+        k = count(inNum), nDet = count(rep(TRUE, length(inNum)))
+    )
+}
+
+## The distribution of the sum of two independent counts.
+.convolveProbs <- function(a, b) {
+    if (length(a) < length(b)) {
+        return(.convolveProbs(b, a))
+    }
+    out <- numeric(length(a) + length(b) - 1L)
+    for (i in seq_along(b)) {
+        at <- seq_along(a) + i - 1L
+        out[at] <- out[at] + a * b[i]
+    }
+    out
+}
+
+## The probability of every total of detections in the numerator group, given
+## the detections `nDet` of every batch, and the smallest total `lo`.
+.batchTableProbs <- function(nDet, m, n) {
+    lo <- pmax(0L, nDet - n)
+    prob <- 1
+    for (b in which(pmin(nDet, m) > lo)) {
+        prob <- .convolveProbs(
+            prob, .fisherTableProbs(nDet[b], m[b], n[b])$prob
+        )
+    }
+    list(prob = prob / sum(prob), lo = sum(lo))
+}
+
+## The p-value of a table with probability `ref` among `prob`.
+.atMostAsLikely <- function(ref, prob) {
+    max(0, min(1, sum(prob[prob <= ref * .detectionRelErr])))
+}
+
+## The p-value and the smallest possible p-value of every feature from its
+## counts by batch. Features with the same detections in every batch share
+## one distribution.
+.detectionBatchP <- function(counts) {
+    margins <- do.call(paste, as.data.frame(counts$nDet))
+    total <- as.integer(rowSums(counts$k))
+    pValue <- minPValue <- rep(NA_real_, length(total))
+    for (rows in split(seq_along(total), factor(margins, unique(margins)))) {
+        d <- .batchTableProbs(counts$nDet[rows[1L], ], counts$m, counts$n)
+        pValue[rows] <- vapply(
+            d$prob[total[rows] - d$lo + 1L], .atMostAsLikely, numeric(1),
+            prob = d$prob
+        )
+        minPValue[rows] <- .atMostAsLikely(min(d$prob), d$prob)
+    }
+    list(pValue = pValue, minPValue = minPValue)
+}
+
+## The difference in detection rate inside the batches, averaged with the
+## weights m n / (m + n) of the Mantel-Haenszel statistic (Mantel and
+## Haenszel 1959, doi:10.1093/jnci/22.4.719), so that its sign is that of the
+## observed minus the expected detections in the numerator group.
+.detectionBatchDiff <- function(counts) {
+    both <- counts$m > 0L & counts$n > 0L
+    m <- counts$m[both]
+    n <- counts$n[both]
+    k <- counts$k[, both, drop = FALSE]
+    other <- counts$nDet[, both, drop = FALSE] - k
+    weight <- m * n / (m + n)
+    rate <- sweep(k, 2L, m, "/") - sweep(other, 2L, n, "/")
+    as.numeric(rate %*% weight) / sum(weight)
+}
+
+## Fisher's test of every feature within the batches: p-values, the
+## difference inside the batches and the smallest p-value of the design, that
+## of a feature detected in every sample of one group and in none of the
+## other in every batch.
+.runFisherWithinBatches <- function(det, inNum, batch) {
+    counts <- .detectionBatchCounts(det, inNum, batch)
+    extreme <- vapply(list(counts$m, counts$n), function(nDet) {
+        d <- .batchTableProbs(nDet, counts$m, counts$n)$prob
+        .atMostAsLikely(min(d), d)
+    }, numeric(1))
+    c(.detectionBatchP(counts), list(
+        rateDiff = .detectionBatchDiff(counts), designMinP = min(extreme)
+    ))
+}
+
 ## ---- The two-part permutation test ----------------------------------------
 
 ## The most assignments of the group labels that are enumerated; beyond it
@@ -464,7 +575,8 @@ NULL
 
 ## Evaluates `expr` in the random stream of the two-part test: seeded with
 ## `seed`, of the kinds .detectionRngKind. On exit, also when `expr` stops,
-## the caller's kinds and random state (or absence of one) are restored.
+## the caller's kinds and random state (or absence of one) are restored
+## (without R's warning on the sampler "Rounding", if the caller uses it).
 .withDetectionStream <- function(seed, expr) {
     oldKind <- as.list(RNGkind())
     withr::local_preserve_seed()
@@ -501,16 +613,89 @@ NULL
     .mastroAbort(
         c(
             "Paired and blocked designs are not supported by
-             {.fn testDetection}.",
+            {.fn testDetection}.",
             "x" = "Fisher's exact test and the two-part test assume that
-                   every sample is independent; samples of one subject or
-                   block are not.",
+                every sample is independent; samples of one subject or
+                block are not.",
             "i" = "Leave out {.arg block} to compare independent groups.
-                   To compare measured values within subjects, use
-                   {.code testContrast(x, contrast = ..., block = ...)}."
+                To compare measured values within subjects, use
+                {.code testContrast(x, contrast = ..., block = ...)}."
         ),
         class = "mastro_error_requirement"
     )
+}
+
+## `batch` names a column of `colData(x)` other than the groups, and asks for
+## Fisher's test on all compared samples.
+.checkDetectionBatch <- function(x, args) {
+    batch <- args$batch
+    if (is.null(batch)) {
+        return(invisible(NULL))
+    }
+    cols <- setdiff(
+        colnames(SummarizedExperiment::colData(x)), args$group
+    )
+    if (!.isSingleString(batch) || !batch %in% cols) {
+        .mastroAbort(c(
+            paste(
+                "{.arg batch} must name the column of {.code colData(x)} that",
+                "holds the batches."
+            ),
+            "i" = "Available columns: {.val {cols}}."
+        ))
+    }
+    if (!identical(args$method, "fisher") || args$excludeMissing) {
+        .mastroAbort(c(
+            paste(
+                "{.arg batch} is available for {.code method = \"fisher\"}",
+                "with {.code excludeMissing = FALSE}."
+            ),
+            "i" = "Leave out {.arg batch}, or change the other argument."
+        ))
+    }
+    invisible(NULL)
+}
+
+## The batch of every compared sample as a factor, or NULL when `batch` is
+## NULL or when the compared samples come from one batch: the test is then
+## Fisher's.
+.detectionBatches <- function(x, args, sInfo, pair) {
+    if (is.null(args$batch)) {
+        return(NULL)
+    }
+    inPair <- sInfo$grp %in% c(pair$num, pair$den)
+    ids <- sInfo$sampleIds[inPair]
+    batch <- SummarizedExperiment::colData(x)[ids, args$batch]
+    if (anyNA(batch)) {
+        .mastroAbort(c(
+            paste(
+                "{sum(is.na(batch))} compared sample(s) have no batch:",
+                "{.val {ids[is.na(batch)]}}."
+            ),
+            "i" = paste(
+                "Fill in the column {.val {args$batch}} of",
+                "{.code colData(x)}, or leave out {.arg batch}."
+            )
+        ))
+    }
+    batch <- factor(batch)
+    if (nlevels(batch) < 2L) {
+        return(NULL)
+    }
+    nGroups <- rowSums(table(batch, sInfo$grp[inPair]) > 0L)
+    if (max(nGroups) < 2L) {
+        .mastroAbort(c(
+            paste(
+                "Every batch holds samples of one group only, so the groups",
+                "cannot be compared within the batches."
+            ),
+            "i" = paste(
+                "A difference between these groups can be a difference",
+                "between batches."
+            )
+        ), class = "mastro_error_requirement")
+    }
+    batch
 }
 
 .checkExcludeMissing <- function(excludeMissing) {
@@ -540,7 +725,7 @@ NULL
         .mastroAbort(c(
             "{.arg seed} must be one whole number.",
             "i" = "Random assignments of the group labels are drawn from a
-                   stream of their own, never from the session's."
+                stream of their own, never from the session's."
         ))
     }
     invisible(NULL)
@@ -564,8 +749,10 @@ NULL
     mask <- .selectSampleMask(x, samples = samples)
     sIds <- colnames(x)[mask]
     gInfo <- .checkGroupVector(cd[[group]][mask], sIds, group)
-    list(mask = mask, sampleIds = sIds, grp = gInfo$grp,
-         grpLevels = gInfo$grpLevels)
+    list(
+        mask = mask, sampleIds = sIds, grp = gInfo$grp,
+        grpLevels = gInfo$grpLevels
+    )
 }
 
 ## One contrast per call, parsed as testContrast() parses it; the default
@@ -603,9 +790,9 @@ NULL
     if (held && !identical(verb, "testDetection")) {
         .mastroAbort(c(
             "Result {.val {outName}} already holds a result of
-             {.fn {verb}}.",
+            {.fn {verb}}.",
             "i" = "Pass {.arg name} to store the detection result beside
-                   it, or to replace it."
+                it, or to replace it."
         ))
     }
     invisible(NULL)
@@ -737,12 +924,12 @@ NULL
     .mastroAbort(
         c(
             "Layer {.val {layer}} is declared {.val {bad}}: which values
-             were detected cannot be read from it.",
+            were detected cannot be read from it.",
             stats::setNames(why, rep("x", length(why))),
             "i" = "Use the values as they were before that step, with those
-                   that were not detected left empty or recorded as not
-                   detected (for example with {.arg tokens} when reading a
-                   file with {.fn readTable}), and test that object."
+                that were not detected left empty or recorded as not
+                detected (for example with {.arg tokens} when reading a
+                file with {.fn readTable}), and test that object."
         ),
         class = "mastro_error_order"
     )
@@ -761,7 +948,7 @@ NULL
     counts <- c(sum(below), sum(MatrixGenerics::rowAnys(below)))
     head <- sprintf(
         "%d value%s below zero in %d feature%s of layer \"%s\", which is
-         on a linear scale.",
+        on a linear scale.",
         counts[1L], if (counts[1L] == 1L) "" else "s", counts[2L],
         if (counts[2L] == 1L) "" else "s", layer
     )
@@ -770,12 +957,12 @@ NULL
             ## The layer's name is text, not cli markup.
             gsub("}", "}}", gsub("{", "{{", head, fixed = TRUE), fixed = TRUE),
             "!" = "On a linear scale a number below zero counts as not
-                   detected. A table centered or scaled before it was
-                   imported, and not declared so, gives false calls: a
-                   value below its feature's mean counts as not detected.",
+                detected. A table centered or scaled before it was
+                imported, and not declared so, gives false calls: a
+                value below its feature's mean counts as not detected.",
             "i" = "If the table was centered or scaled, declare it
-                   ({.code steps = \"scaled\"}), which {.fn testDetection}
-                   refuses, or use the table as it was before that step."
+                ({.code steps = \"scaled\"}), which {.fn testDetection}
+                refuses, or use the table as it was before that step."
         ),
         class = "mastro_warning_assumption"
     )
@@ -925,11 +1112,21 @@ NULL
     nDet <- out$kNum + out$kDen
     testable <- if (excl) (nNum > 0L & nDen > 0L) else rep(TRUE, length(nDet))
     if (identical(args$method, "fisher")) {
-        out$pValue <- .detectionFisherP(out$kNum, nDet, nNum, nDen)
-        out$minPValue <- .fisherMinP(nDet, nNum, nDen)
+        fit <- if (is.null(cells$batch)) {
+            list(
+                pValue = .detectionFisherP(out$kNum, nDet, nNum, nDen),
+                minPValue = .fisherMinP(nDet, nNum, nDen),
+                designMinP = .fisherDesignMinP(designNNum, designNDen)
+            )
+        } else {
+            .runFisherWithinBatches(det, inNum, cells$batch)
+        }
+        out$pValue <- fit$pValue
+        out$minPValue <- fit$minPValue
+        out$rateDiff <- fit$rateDiff
         out$counted <- .countsInAdjustment(out$minPValue, args$alpha)
         out$design <- list(
-            minP = .fisherDesignMinP(designNNum, designNDen), exact = TRUE,
+            minP = fit$designMinP, exact = TRUE,
             nAssignments = NA_real_, nUsed = NA_real_
         )
     } else {
@@ -977,6 +1174,9 @@ NULL
     valid <- nA > 0L & nB > 0L
     diff <- rep(NA_real_, length(res$kNum))
     diff[valid] <- res$kNum[valid] / nA[valid] - res$kDen[valid] / nB[valid]
+    if (!is.null(res$rateDiff)) {
+        diff <- res$rateDiff
+    }
     more <- ifelse(
         !is.na(diff) & diff > 0, pair$num,
         ifelse(!is.na(diff) & diff < 0, pair$den, NA_character_)
@@ -1043,6 +1243,15 @@ NULL
     )
 }
 
+## The compared samples in batches that hold one of the two groups only.
+.samplesInOneGroupBatches <- function(cells) {
+    if (is.null(cells$batch)) {
+        return(NULL)
+    }
+    n <- table(cells$batch, cells$inNum)
+    as.integer(sum(n[rowSums(n > 0L) < 2L, ]))
+}
+
 ## The metadata kept with the table and the summary the message and the
 ## log use.
 .detectionMeta <- function(pair, feat, cells, res, args, lock, batchTable) {
@@ -1053,6 +1262,9 @@ NULL
         layer = cells$layer, valueLayer = cells$valueLayer,
         logScale = cells$logScale, detectedStates = args$states,
         excludeMissing = isTRUE(args$excludeMissing),
+        batch = if (!is.null(cells$batch)) args$batch,
+        nBatches = if (!is.null(cells$batch)) nlevels(cells$batch),
+        nOneGroupBatchSamples = .samplesInOneGroupBatches(cells),
         alpha = args$alpha,
         adjustMethod = args$adjustMethod,
         nTested = sum(feat$tested), nRescued = sum(feat$rescued),
@@ -1087,7 +1299,11 @@ NULL
 ## A p-value as the message and the methods text print it: two significant
 ## digits (0.029 for 4 against 4).
 .formatSmallP <- function(p) {
-    format(signif(p, 2L), scientific = FALSE, trim = TRUE, drop0trailing = TRUE)
+    p <- signif(p, 2L)
+    format(
+        p, scientific = isTRUE(p > 0 & p < 1e-4), trim = TRUE,
+        drop0trailing = TRUE
+    )
 }
 
 ## The lines of the message about the batches: one per batch, with the
@@ -1191,8 +1407,8 @@ NULL
 }
 
 ## What the two-part test drew, and the detected cells without a value:
-## those recorded below or above a limit, and those of features set aside
-## before the value layer was made (no values there).
+## those recorded below or above a limit, and those the value layer leaves
+## empty, for example because their features were set aside before.
 .twoPartNote <- function(meta) {
     how <- .twoPartHowConsole(meta)
     limits <- as.integer(meta$nDetectedNoValue - meta$nNotInLayer)
@@ -1207,10 +1423,10 @@ NULL
     if (meta$nNotInLayer > 0L) {
         out <- c(out, "!" = sprintf(
             paste(
-                "%d detected cell(s) have no value in layer \"%s\": their",
-                "features were set aside before it was made. They count in",
-                "the detection part only; to compare their values, process",
-                "them again (see `includeFeatures()`)."
+                "%d detected cell(s) have no value in layer \"%s\" and count",
+                "in the detection part only. Features set aside before the",
+                "layer was made have no values there until they are processed",
+                "again (see `includeFeatures()`)."
             ),
             as.integer(meta$nNotInLayer), meta$valueLayer
         ))
@@ -1260,10 +1476,12 @@ NULL
 
 ## The message of testDetection().
 .informDetectionOutcome <- function(meta, verbose) {
-    testName <- if (identical(meta$method, "fisher")) {
+    testName <- if (!identical(meta$method, "fisher")) {
+        "the two-part permutation test"
+    } else if (is.null(meta$nBatches)) {
         "Fisher's exact test"
     } else {
-        "the two-part permutation test"
+        sprintf("Fisher's exact test within %d batches", meta$nBatches)
     }
     head <- sprintf(
         paste(
@@ -1280,6 +1498,46 @@ NULL
     lines[] <- gsub("}", "}}", gsub("{", "{{", lines, fixed = TRUE),
                     fixed = TRUE)
     .mastroInform(lines, verbose = verbose)
+}
+
+## Samples from several batches compared without `batch`: a difference in
+## detection between the batches counts as a group difference where the
+## groups are uneven over the batches.
+.informDetectionBatchLeftOut <- function(x, cells, args, verbose) {
+    stated <- !is.null(args$batch) || identical(args$group, "batch")
+    batch <- .extractCompleteBatch(x, colnames(x)[cells$compared])
+    if (!isTRUE(verbose) || stated || is.null(batch)) {
+        return(invisible(NULL))
+    }
+    both <- any(rowSums(table(batch, cells$inNum) > 0L) == 2L)
+    advice <- if (!both) {
+        c("!" = paste(
+            "Batch and group cannot be separated in these samples: the",
+            "difference between the groups can be a difference between batches."
+        ))
+    } else {
+        needs <- c(
+            if (!identical(args$method, "fisher")) "method = \"fisher\"",
+            if (isTRUE(args$excludeMissing)) "excludeMissing = FALSE",
+            "batch = \"batch\""
+        )
+        c("i" = paste(
+            "Set", paste0("{.code ", needs, "}", collapse = " and "),
+            "to compare the groups within the batches."
+        ))
+    }
+    .mastroInform(
+        c(
+            "i" = paste(
+                "The compared samples come from {length(unique(batch))}",
+                "batches, and the test does not separate them. A difference",
+                "in detection between the batches counts as a group",
+                "difference where the groups are uneven over the batches."
+            ),
+            advice
+        ),
+        class = "mastro_message_batch", verbose = verbose
+    )
 }
 
 ## Counted-feature explanation when `excludeMissing = TRUE` left at least
@@ -1360,12 +1618,14 @@ NULL
         paste(
             "%d feature(s) counted in the adjustment; %d did not: their",
             "smallest possible p-value, given how many compared samples",
-            "detect them, is above alpha = %s, so they keep their p-value",
+            "detect them%s, is above alpha = %s, so they keep their p-value",
             "and get no adjusted p-value. They could not be judged with this",
             "number of samples, which is not evidence that they do not",
             "differ."
         ),
-        meta$nCounted, meta$nNotCounted, format(meta$alpha)
+        meta$nCounted, meta$nNotCounted,
+        if (is.null(meta$nBatches)) "" else " in each batch",
+        format(meta$alpha)
     )
 }
 
@@ -1385,6 +1645,15 @@ NULL
                 "rule only, and are tested here."
             ),
             meta$nRescued
+        ))
+    }
+    if (isTRUE(meta$nOneGroupBatchSamples > 0L)) {
+        notes <- c(notes, "i" = sprintf(
+            paste(
+                "%d compared sample(s) are in batches that hold only one of",
+                "the two groups and add nothing to the comparison."
+            ),
+            meta$nOneGroupBatchSamples
         ))
     }
     if (isTRUE(meta$excludeMissing)) {
@@ -1445,14 +1714,15 @@ NULL
     params <- list(
         group = args$group, contrast = meta$contrast,
         samples = args$samples, detectedStates = args$states,
-        excludeMissing = isTRUE(args$excludeMissing),
+        excludeMissing = isTRUE(args$excludeMissing), batch = args$batch,
         adjustMethod = args$adjustMethod, alpha = args$alpha
     )
     if (identical(args$method, "twoPart")) {
         params$nPermutations <- as.integer(args$nPermutations)
     }
     keep <- c(
-        "layer", "valueLayer", "logScale", "excludeMissing", "nTested",
+        "layer", "valueLayer", "logScale", "excludeMissing", "batch",
+        "nBatches", "nOneGroupBatchSamples", "nTested",
         "nRescued", "nCounted", "nNotCounted", "nCalled", "nEmptyGroup",
         "nNumerator", "nDenominator", "minPValueDesign", "exact",
         "nAssignments", "nPermutations", "nExactFeatures", "nRandomFeatures",
@@ -1483,7 +1753,7 @@ NULL
             c(
                 "No feature can be tested.",
                 "x" = "Every feature was set aside for a reason other than
-                       too few detections.",
+                    too few detections.",
                 "i" = "Put features back with {.fn includeFeatures}."
             ),
             class = "mastro_error_requirement"
@@ -1576,7 +1846,8 @@ NULL
 #' - `"fisher"` (default): the two-sided p-value of Fisher's exact test on
 #'   the table of detected and not detected samples by group, the p-value
 #'   of `stats::fisher.test()`. It uses the detections only: `from` is not
-#'   used.
+#'   used. With `batch`, the groups are compared within the batches (see
+#'   *Batches*).
 #' - `"twoPart"`: joint test of whether detection frequency, the measured
 #'   values among detected samples, or both differ between the two groups (a
 #'   feature detected in every sample of both groups can still be called on its
@@ -1653,11 +1924,28 @@ NULL
 #' counts, and the message says there is nothing to find.
 #'
 #' @section Batches:
+#' A feature can be detected less often in one batch than in another. Where
+#' the groups are uneven over the batches, such a difference counts as a
+#' difference between the groups unless the test separates the batches. When
+#' the compared samples come from several batches (`colData(x)$batch`) and
+#' `batch` is not given, a message says so.
+#'
+#' With `batch = "batch"`, Fisher's test compares the groups within each
+#' batch. The number of samples that detect the feature is held fixed in
+#' every batch, and the statistic is the number of detections in the first
+#' group summed over the batches (Birch 1964). The p-value is exact, as in
+#' `stats::mantelhaen.test(exact = TRUE)`, and with one batch it is that of
+#' Fisher's test. `detectionRateDiff` is then the difference within the
+#' batches, averaged with the weights of Mantel and Haenszel (1959), and a
+#' feature counts in the adjustment according to how many samples detect it
+#' in each batch. A batch that holds one of the two groups only adds nothing;
+#' the message counts its samples. When no batch holds both groups, the test
+#' stops.
+#'
 #' When a compared cell is recorded below a limit and the compared samples
-#' come from more than one batch (`colData(x)$batch`), the message shows
-#' sample counts by group and batch, and the result stores that table in
-#' `batchTable`. Detection limits can differ from plate to plate. It is shown,
-#' not tested.
+#' come from more than one batch, the message shows sample counts by group
+#' and batch, and the result stores that table in `batchTable`, because
+#' detection limits can differ from plate to plate.
 #'
 #' @inheritParams mastroParams
 #' @param group Character string naming the grouping column in `colData(x)`
@@ -1701,6 +1989,10 @@ NULL
 #'     default). The result records the seed and generator kinds (`rngKind`,
 #'     R's defaults: `"Mersenne-Twister"`, `"Inversion"`, `"Rejection"`),
 #'     leaving the session's random state and kinds unchanged.
+#' @param batch Name of the column of `colData(x)` that holds the batches
+#'     (usually `"batch"`), to compare the groups within the batches, or
+#'     `NULL` (default). Available for `"fisher"` with
+#'     `excludeMissing = FALSE`.
 #'
 #' @return The updated `MastroExperiment`, with one row-aligned `DataFrame`
 #'     in `rowData(x)$mastroResults` (read it with `results(x, name)`) and
@@ -1712,8 +2004,9 @@ NULL
 #'   (counts of `"missing"` cells in the numerator group, denominator
 #'   group, and combined).
 #' - Effect and direction: `detectionRateDiff` (numerator minus
-#'   denominator) and `moreOftenIn` (the group detecting the feature more
-#'   often, or `NA` when equal). For `"twoPart"`, also `statistic`.
+#'   denominator; with `batch`, within the batches) and `moreOftenIn` (the
+#'   group detecting the feature more often, or `NA` when equal). For
+#'   `"twoPart"`, also `statistic`.
 #' - Inference: `pValue`, `adjPValue` (`NA` for features that did not count),
 #'   `minPValue` (smallest possible p-value), and `counted`.
 #' - Status: `called` (adjusted p-value at most `alpha`: the column to
@@ -1732,7 +2025,9 @@ NULL
 #' - Two-part procedure summaries: `nExactFeatures`, `nRandomFeatures`,
 #'   `exactMinPValue`, `mcResolution`, `nExactAssignmentsRange`, and
 #'   `patternSummary` (counts and minimum p-values by effective group sizes).
-#' - Random-number and batch fields: `seed`, `rngKind`, and `batchTable`.
+#' - Random-number and batch fields: `seed`, `rngKind`, `batchTable` and,
+#'   with several batches in the test, `batch`, `nBatches`, and
+#'   `nOneGroupBatchSamples` (samples in batches that hold one group only).
 #' - Inference-context lock: `lock` (as `testContrast()` keeps it).
 #'
 #' @section What it needs:
@@ -1756,6 +2051,14 @@ NULL
 #' Bourgon R, Gentleman R, Huber W (2010) Independent filtering increases
 #' detection power for high-throughput experiments. *Proc Natl Acad Sci
 #' USA* 107(21):9546-9551. \doi{10.1073/pnas.0914005107}
+#'
+#' Birch MW (1964) The detection of partial association, I: the 2 x 2 case.
+#' *J R Stat Soc B* 26(2):313-324.
+#' \doi{10.1111/j.2517-6161.1964.tb00564.x}
+#'
+#' Mantel N, Haenszel W (1959) Statistical aspects of the analysis of data
+#' from retrospective studies of disease. *J Natl Cancer Inst* 22(4):719-748.
+#' \doi{10.1093/jnci/22.4.719}
 #'
 #' Phipson B, Smyth GK (2010) Permutation P-values should never be zero:
 #' calculating exact P-values when permutations are randomly drawn. *Stat
@@ -1787,7 +2090,8 @@ testDetection <- function(
     x, group = "group", contrast, method = c("fisher", "twoPart"),
     block = NULL, from = NULL, name = NULL, samples = "study",
     detectedStates = NULL, excludeMissing = FALSE, adjustMethod = "BH",
-    alpha = 0.05, nPermutations = 99999L, seed = 42L, verbose = TRUE
+    alpha = 0.05, nPermutations = 99999L, seed = 42L, verbose = TRUE,
+    batch = NULL
 ) {
     x <- .asMastro(x, requireRecord = TRUE)
     method <- match.arg(method)
@@ -1802,10 +2106,11 @@ testDetection <- function(
             if (is.null(detectedStates)) .defaultDetectedStates else
                 detectedStates
         ),
-        excludeMissing = excludeMissing,
+        excludeMissing = excludeMissing, batch = batch,
         adjustMethod = adjustMethod, alpha = alpha,
         nPermutations = nPermutations, seed = seed
     )
+    .checkDetectionBatch(x, args)
     sInfo <- .detectionSamples(x, group, samples)
     pair <- .parseDetectionContrast(contrast, name, sInfo$grpLevels, group)
     .guardDetectionName(x, pair$outName, !is.null(name))
@@ -1813,6 +2118,7 @@ testDetection <- function(
     cells <- .detectionCells(
         x, sInfo, pair, feat, args$states, method, from, excludeMissing
     )
+    cells$batch <- .detectionBatches(x, args, sInfo, pair)
     lock <- .lockInferenceContext(
         x, if (is.null(cells$valueLayer)) cells$layer else cells$valueLayer,
         rownames(x)[feat$tested], sInfo$sampleIds,
@@ -1833,5 +2139,6 @@ testDetection <- function(
         )
     }
     .informDetectionOutcome(meta, verbose)
+    .informDetectionBatchLeftOut(x, cells, args, verbose)
     .logDetection(x, meta, args, pair$outName)
 }

@@ -473,20 +473,25 @@ NULL
 ) {
     warned <- .warnSecondNormalization(spec, layerName, priorSteps, x, approx)
     .warnNormalizeAfterImpute(spec, layerName, priorSteps)
-    if (spec$id %in% c("vsn", "clr") && "normalized" %in% priorSteps) {
-        .mastroWarn(
-            c(
-                paste(
-                    "Layer {.val {layerName}} was already normalized",
-                    "before {.val {spec$id}}."
+    if (spec$id %in% c("vsn", "clr", "alr") && "normalized" %in% priorSteps) {
+        priorId <- .priorNormalizationId(x, layerName)
+        onlyIdentity <- !is.null(x) && is.na(priorId) &&
+            !.declaredNormalized(x, layerName)
+        if (!onlyIdentity) {
+            .mastroWarn(
+                c(
+                    paste(
+                        "Layer {.val {layerName}} was already normalized",
+                        "before {.val {spec$id}}."
+                    ),
+                    "i" = paste(
+                        "{spec$label} calibrates samples internally,",
+                        "making the earlier normalization redundant."
+                    )
                 ),
-                "i" = paste(
-                    "{spec$label} calibrates samples internally,",
-                    "making the earlier normalization redundant."
-                )
-            ),
-            class = "mastro_warning_order"
-        )
+                class = "mastro_warning_order"
+            )
+        }
     }
     if (identical(spec$id, "rankINT") && "transformed" %in% priorSteps) {
         .mastroWarn(

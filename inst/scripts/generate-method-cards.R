@@ -121,7 +121,7 @@ normalizationPipelineProse <- function(entry) {
         "forms agree when each median is taken over an odd count of values",
         "and differ slightly when an even count averages two middle values",
         "on the linear vs log scale (on `exampleData()`, up to 0.0122 log2",
-        "for `mdfc` with `reference = \"pooledQC\"`, 0.0075 for `median`,",
+        "for `mdfc` with `reference = \"pooledQC\"`, 0.0167 for `median`,",
         "and 0.0067 for `pqn` with `reference = \"pooledQC\"`), or at low",
         "intensities when a nonzero log offset was used."
     )

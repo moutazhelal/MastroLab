@@ -14,6 +14,25 @@ NULL
     )
 }
 
+## Only the study-detection rule compares groups. Without its limit, `group`
+## would set the QC flags aside and exclude nothing.
+.checkFilterGroup <- function(group, minStudyDetection) {
+    if (is.null(group) || !is.null(minStudyDetection)) {
+        return(invisible(NULL))
+    }
+    .mastroAbort(
+        c(
+            "{.arg group} has no effect without {.arg minStudyDetection}.",
+            "i" = paste(
+                "Give a limit, for example {.code minStudyDetection = 0.8}.",
+                "To apply all QC rules, run {.code qcMetrics()} with",
+                "{.arg group} first and call {.code filterFeatures(x)}."
+            )
+        ),
+        class = "mastro_error_input"
+    )
+}
+
 .qcUsedGroupLabels <- function(x) {
     rec <- S4Vectors::metadata(x)$mastroRecord
     qcMeta <- rec$results$qcMetrics$value
@@ -86,10 +105,17 @@ NULL
             detectedStates = states,
             verbose = FALSE
         )
-        tmpRd <- SummarizedExperiment::rowData(tmp)
+        reasons <- as.character(
+            SummarizedExperiment::rowData(tmp)$qcFlagReason
+        )
+        if (is.null(minDilutionCor)) {
+            ## The lowest limit of `qcMetrics()` is 0, which still flags a
+            ## negative correlation. Its reason is the last one of a feature.
+            reasons <- sub("(; )?dilutionCor [^;]*$", "", reasons)
+        }
         return(list(
-            mask = as.logical(tmpRd$qcFlagged),
-            reasons = as.character(tmpRd$qcFlagReason),
+            mask = nzchar(reasons),
+            reasons = reasons,
             usedGroup = !is.null(group),
             detectedStates = .recordableStates(states)
         ))
@@ -111,6 +137,20 @@ NULL
     )
 }
 
+## Points to testDetection() when `ids` holds features that a detection rule
+## alone set aside: a feature present in one group only is among them.
+.rarelyDetectedBullet <- function(x, ids) {
+    nRare <- sum(rownames(x)[.detectionFeatures(x)$rescued] %in% ids)
+    if (nRare == 0L) {
+        return(character())
+    }
+    c("i" = paste(
+        nRare, "of them failed only a detection rule;",
+        "{.fn testDetection} compares how often such features were detected",
+        "in two groups."
+    ))
+}
+
 #' Exclude low-quality features without deleting raw data
 #'
 #' Marks features that fail quality-control rules (from `qcMetrics()`, custom
@@ -120,13 +160,19 @@ NULL
 #' `keep = c(M0001 = "known biomarker")`) stays active, and the override reason
 #' is recorded in `rowData(x)$keptReason` and `provenance(x)`.
 #'
-#' With `group` (or when applying flags from `qcMetrics(group = )`), the
-#' study-detection rule is the modified 80% rule. A feature is kept when
-#' detected in enough samples of at least one group, so the group labels chose
-#' the features. Every later test (`testContrast()`, `testANOVA()`) and model
+#' With `minStudyDetection` and `group` (or when applying flags from
+#' `qcMetrics(group = )`), the study-detection rule is the modified 80% rule. A
+#' feature is kept when detected in enough samples of at least one group, so the
+#' group labels chose the features. `group` without `minStudyDetection` is
+#' refused. Every later test (`testContrast()`, `testANOVA()`) and model
 #' (`fitPLSDA()`, `fitOPLSDA()`) on the object then warns and is flagged as
 #' label-using. `assessRobustness()` does the same, `methodsText()` states
 #' it, and `includeFeatures()` does not undo this.
+#'
+#' A metabolite that is present in one group and absent in the other can fail
+#' the overall detection rule, and a fold-change test cannot see it.
+#' `testDetection()` compares how often each feature was detected in two
+#' groups. It also tests the features that only a detection rule set aside.
 #'
 #' With threshold overrides, the metrics are computed again on `from`.
 #' Detection rates count as detected the gaps whose labels the last
@@ -175,7 +221,8 @@ NULL
 #'
 #' @family qc
 #' @seealso `qcMetrics()`, `flagged()`, `includeFeatures()`, `dropExcluded()`,
-#'     and `vignette("import-and-qc", package = "MastroLab")`.
+#'     `testDetection()`, and
+#'     `vignette("import-and-qc", package = "MastroLab")`.
 #' @export
 #' @examples
 #' ex <- qcMetrics(exampleData(), verbose = FALSE)
@@ -199,6 +246,7 @@ filterFeatures <- function(
     verbose = TRUE
 ) {
     x <- .asMastro(x, requireRecord = TRUE)
+    .checkFilterGroup(group, minStudyDetection)
     orderWarns <- .warnFilterAfterImpute(x)
     fNames <- rownames(x)
     explicitIds <- .validateExplicitIds(exclude, fNames, "exclude")
@@ -260,10 +308,13 @@ filterFeatures <- function(
 
     newlyExcluded <- fNames[newEx & !priorEx]
     .mastroInform(
-        paste(
-            "Excluded {length(newlyExcluded)} feature(s)",
-            "({sum(!newEx)}/{nrow(x)} active;",
-            "{length(keepInfo$ids)} kept override(s))."
+        c(
+            paste(
+                "Excluded {length(newlyExcluded)} feature(s)",
+                "({sum(!newEx)}/{nrow(x)} active;",
+                "{length(keepInfo$ids)} kept override(s))."
+            ),
+            .rarelyDetectedBullet(x, setdiff(newlyExcluded, explicitIds))
         ),
         verbose = verbose
     )

@@ -130,8 +130,9 @@ two-group contrast the sets hold the significant features with their
 direction, so a feature significant in two pipelines with opposite signs
 counts as a disagreement; for an omnibus test, the significant features.
 Each pipeline is named with its stored number of discoveries ("P01 (22)").
-The subtitle gives the number of pipelines, their effective number and
-the median pairwise index, and says how many pipelines found nothing:
+The subtitle gives the number of pipelines, the median rank correlation
+of their per-feature statistics and the median pairwise index, and says
+how many pipelines found nothing:
 the stored index of two empty sets is 1, which says nothing about
 agreement.
 }
@@ -160,6 +161,7 @@ ex <- qcMetrics(exampleData(), verbose = FALSE)
 ex <- filterFeatures(ex, verbose = FALSE)
 ex <- assessRobustness(
     ex, group = "group", contrast = c("treated", "control"),
+    covariates = "batch",
     normalization = c("pqn", "median"),
     transformation = c("log", "cubeRoot"),
     verbose = FALSE

@@ -61,7 +61,9 @@ feature is flagged when either exceeds the threshold, with the blank
 type named in the reason. The reference is the pooled-QC median (at
 least 3 QCs, at least one detecting the feature), otherwise the
 study-sample median; without any reference the ratio is \code{NA} and
-\code{rowData(x)$qcNote} says why.}
+\code{rowData(x)$qcNote} says why. The same holds when the only values of a
+blank type lie above the limit of quantification and no other blank type
+exceeds the threshold.}
 
 \item{minDilutionCor}{Numeric scalar in \verb{[0, 1]} (\code{0.70} by default): minimum
 Pearson correlation of each feature's intensity with

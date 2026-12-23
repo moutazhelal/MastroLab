@@ -42,14 +42,14 @@ NULL
     .mastroAbort(c(
         "Can't locate the sample columns of {.path {file}}: {problem}",
         "i" = "Expected an MS-DIAL alignment result export: sample-information
-               rows (Class, File type, Injection order, Batch ID) above the
-               column names, with {.val Average} / {.val Stdev} marking the
-               summary columns.",
+            rows (Class, File type, Injection order, Batch ID) above the
+            column names, with {.val Average} / {.val Stdev} marking the
+            summary columns.",
         "x" = "MastroLab never guesses which columns are samples from their
-               names or positions.",
+            names or positions.",
         "i" = "Export the alignment result from MS-DIAL without editing its
-               header rows, or build the object with
-               {.code MastroExperiment(matrix, colData = ...)}."
+            header rows, or build the object with
+            {.code MastroExperiment(matrix, colData = ...)}."
     ))
 }
 
@@ -118,8 +118,9 @@ NULL
         w <- w[nzchar(w)]
         paste0(
             "msdial",
-            paste0(toupper(substring(w, 1L, 1L)), substring(w, 2L),
-                   collapse = "")
+            paste0(
+                toupper(substring(w, 1L, 1L)), substring(w, 2L), collapse = ""
+            )
         )
     }, character(1))
     info <- as.data.frame(
@@ -136,9 +137,74 @@ NULL
     info
 }
 
+.appendMsdialExtraCols <- function(
+    rd, body, cNames, usedCols, ionMode, file, decimal = "."
+) {
+    extraIdx <- which(
+        !cNames %in% usedCols & !is.na(cNames) & nzchar(trimws(cNames))
+    )
+    if (length(extraIdx) == 0L) {
+        return(rd)
+    }
+    rawNames <- cNames[extraIdx]
+    extraRaw <- as.data.frame(
+        body[, extraIdx, drop = FALSE], stringsAsFactors = FALSE
+    )
+    colnames(extraRaw) <- paste0("V", seq_along(extraIdx))
+    extraDf <- utils::type.convert(
+        extraRaw, as.is = TRUE, na.strings = c("NA", ""), dec = decimal
+    )
+    keepPos <- which(vapply(
+        seq_along(extraIdx),
+        function(j) !all(is.na(extraDf[[j]])),
+        logical(1)
+    ))
+    if (length(keepPos) == 0L) {
+        return(rd)
+    }
+    nonEmpty <- rawNames[keepPos]
+    baseNames <- unique(c(
+        colnames(rd),
+        if (!is.null(ionMode)) "ionMode",
+        "excluded"
+    ))
+    sanitized <- make.names(nonEmpty)
+    allocated <- make.unique(c(baseNames, sanitized), sep = "_")
+    assigned <- allocated[seq.int(
+        length(baseNames) + 1L, length(allocated)
+    )]
+    renamed <- assigned != sanitized
+    if (any(renamed)) {
+        pairs <- sprintf(
+            "\"%s\" -> \"%s\"", nonEmpty[renamed], assigned[renamed]
+        )
+        .mastroWarn(
+            c(
+                .cliLiteral(sprintf(
+                    paste(
+                        "MS-DIAL annotation header(s) in \"%s\" collided",
+                        "after name sanitization and were disambiguated: %s."
+                    ),
+                    basename(file), .formatExamples(pairs)
+                )),
+                "i" = paste(
+                    "All distinct annotation columns were preserved without",
+                    "overwriting."
+                )
+            ),
+            class = "mastro_warning_input"
+        )
+    }
+    for (i in seq_along(keepPos)) {
+        rd[[assigned[i]]] <- extraDf[[keepPos[i]]]
+    }
+    rd
+}
+
 ## The feature information. The m/z and retention-time columns are converted
 ## by `.textToNumericMatrix()`, using `"."` as the decimal mark by default or
-## `","` when `decimal = ","` is declared.
+## `","` when `decimal = ","` is declared. Remaining non-empty annotation
+## columns are preserved in `rowData(x)` with disambiguated syntactic names.
 .extractMsdialRowData <- function(
     body, cNames, ionMode, file, decimal = "."
 ) {
@@ -173,7 +239,13 @@ NULL
             rd$ionMode <- rawMode
         }
     }
-    rd
+    usedCols <- c(
+        "Alignment ID", "Average Mz", "Average Rt(min)",
+        "Metabolite name", "Ion mode"
+    )
+    .appendMsdialExtraCols(
+        rd, body, cNames, usedCols, ionMode, file, decimal = decimal
+    )
 }
 
 .msdialSampleData <- function(sampleIds, sampleData, fileInfo) {
@@ -182,7 +254,7 @@ NULL
     if (length(clash) > 0L) {
         .mastroAbort(c(
             "{.arg sampleData} column(s) {.val {clash}} clash with the sample
-             information read from the file.",
+            information read from the file.",
             "i" = "Rename these columns in {.arg sampleData}."
         ))
     }
@@ -193,15 +265,15 @@ NULL
     .mastroInform(
         c(
             "Kept the file's own sample information in {.code colData}
-             column(s) {.val {infoNames}}.",
+            column(s) {.val {infoNames}}.",
             "x" = "It is not mapped to {.code sampleType}, {.code batch} or
-                   {.code injectionOrder}: MS-DIAL's labels are yours to
-                   interpret.",
+                {.code injectionOrder}: MS-DIAL's labels are yours to
+                interpret.",
             "i" = "Map it explicitly, for example:
-                   {.code x$injectionOrder <- x$msdialInjectionOrder};
-                   {.code x$batch <- as.character(x$msdialBatchID)};
-                   {.code x$sampleType <- c(Sample = \"study\", QC =
-                   \"pooledQC\", Blank = \"processBlank\")[x$msdialFileType]}."
+                {.code x$injectionOrder <- x$msdialInjectionOrder};
+                {.code x$batch <- as.character(x$msdialBatchID)};
+                {.code x$sampleType <- c(Sample = \"study\", QC =
+                \"pooledQC\", Blank = \"processBlank\")[x$msdialFileType]}."
         ),
         verbose = verbose
     )
@@ -225,8 +297,11 @@ NULL
 #' rows. The samples are the columns to the right of the label cell that are
 #' not marked `Average` / `Stdev`. Nothing is decided from a list of known
 #' column names, so feature-information columns added by newer MS-DIAL
-#' versions are never read as samples. A file without these rows, or with a
-#' column that is neither a sample nor a marked summary, stops the import.
+#' versions are never read as samples; non-empty annotation columns (such as
+#' `Adduct type`, `Formula`, `Ontology`, `INCHIKEY`, `SMILES`, and scoring
+#' columns) are preserved in `rowData(x)` with disambiguated syntactic names.
+#' A file without these rows, or with a column that is neither a sample nor a
+#' marked summary, stops the import.
 #'
 #' The file's four sample-information rows are stored in `colData(x)` for you
 #' to map explicitly:

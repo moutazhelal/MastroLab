@@ -84,8 +84,9 @@ NULL
     out$called <- out$nCalled > 0L
     out$testable <- testable[first]
     out$label <- as.character(out$nFeatures)
-    out <- out[order(out$detectedDenominator, out$detectedNumerator,
-                     na.last = FALSE), ]
+    out <- out[order(
+        out$detectedDenominator, out$detectedNumerator, na.last = FALSE
+    ), ]
     rownames(out) <- NULL
     out
 }
@@ -127,7 +128,9 @@ NULL
 ## Breaks of a color bar of counts: whole numbers only. The limits come
 ## back from the square-root scale with rounding errors (8.0000000000000018
 ## for 8), so they are rounded first. Up to six counts, every count is a
-## break; beyond, a few round numbers.
+## break; beyond, a few round numbers. The numbers of a count above 100 are
+## wide, and the square-root scale moves large counts together, so there they
+## are chosen by their distance on the bar.
 .wholeBreaks <- function(limits) {
     if (length(limits) < 2L || !all(is.finite(limits))) {
         return(numeric())
@@ -140,21 +143,79 @@ NULL
     if (hi - lo < 6) {
         return(as.numeric(seq(lo, hi)))
     }
+    if (hi > 100) {
+        return(.spacedBreaks(lo, hi))
+    }
     b <- pretty(c(lo, hi), n = 3L)
     b[b >= lo & b <= hi]
 }
 
-.detectionAxisScale <- function(n, hasEmpty) {
+## Round numbers (1, 2 or 5 times a power of ten) from the largest downwards,
+## each at least a quarter of the square-root color bar below the last; the
+## largest count itself where no round number lies on the bar.
+.spacedBreaks <- function(lo, hi) {
+    b <- sort(
+        outer(c(1, 2, 5), 10^seq.int(0L, floor(log10(hi)))), decreasing = TRUE
+    )
+    b <- b[b >= lo & b <= hi]
+    if (!length(b)) {
+        return(hi)
+    }
+    gap <- (sqrt(hi) - sqrt(lo)) / 4
+    kept <- b[1L]
+    for (value in b[-1L]) {
+        if (sqrt(kept[length(kept)]) - sqrt(value) >= gap) {
+            kept <- c(kept, value)
+        }
+    }
+    rev(kept)
+}
+
+## What a square of the grid has room for at the sizes figures are saved at,
+## from the larger of the two groups: its count and the number of its frame
+## ("key", up to 12 samples), the count alone ("count", up to 24), or no text
+## at all ("point"): the squares are then narrower than a digit, and points
+## take their place.
+.detectionRoom <- function(meta) {
+    n <- max(meta$nDenominator, meta$nNumerator)
+    if (n <= 12L) {
+        "key"
+    } else if (n <= 24L) {
+        "count"
+    } else {
+        "point"
+    }
+}
+
+## Where the "NA" margin of an empty group lies on an axis of `n` samples:
+## one square below zero, and in a figure of points far enough below it for
+## a point.
+.detectionNaAt <- function(n, room) {
+    if (identical(room, "point")) -0.08 * n else -1
+}
+
+## The scale of an axis of counts: every count where the squares have room
+## for its label, every second one or a few round numbers where they do not.
+.detectionAxisScale <- function(n, hasEmpty, room = "key") {
+    counts <- switch(room,
+        key = seq.int(0L, n),
+        count = seq.int(0L, n, by = 2L),
+        {
+            b <- pretty(c(0, n), n = 5L)
+            as.integer(b[b <= n & b == round(b)])
+        }
+    )
+    pad <- if (identical(room, "point")) 0.04 * n else 0.5
     if (!hasEmpty) {
         return(list(
-            breaks = seq.int(0L, n), limits = c(-0.5, n + 0.5),
-            expand = c(0, 0)
+            breaks = counts, limits = c(-pad, n + pad), expand = c(0, 0)
         ))
     }
+    margin <- .detectionNaAt(n, room)
     list(
-        breaks = seq.int(-1L, n),
-        labels = c("NA", as.character(seq.int(0L, n))),
-        limits = c(-1.5, n + 0.5),
+        breaks = c(margin, counts),
+        labels = c("NA", as.character(counts)),
+        limits = c(margin - pad, n + pad),
         expand = c(0, 0)
     )
 }
@@ -166,31 +227,79 @@ NULL
     sprintf("Samples of %s with a peak (of %d)", group, n)
 }
 
-.detectionMarginRules <- function(hasEmptyDen, hasEmptyNum, fo) {
+.detectionMarginRules <- function(
+    hasEmptyDen, hasEmptyNum, fo, at = c(-0.5, -0.5)
+) {
     rules <- list()
     col <- .reservedColors[["inkLight"]]
     lw <- fo$sizes$line
     if (hasEmptyDen) {
         rules <- c(rules, list(ggplot2::geom_vline(
-            xintercept = -0.5, colour = col, linetype = "dashed",
+            xintercept = at[1L], colour = col, linetype = "dashed",
             linewidth = lw
         )))
     }
     if (hasEmptyNum) {
         rules <- c(rules, list(ggplot2::geom_hline(
-            yintercept = -0.5, colour = col, linetype = "dashed",
+            yintercept = at[2L], colour = col, linetype = "dashed",
             linewidth = lw
         )))
     }
     rules
 }
 
-## The grid: one cell per square in the form of the style's heatmap cells,
-## each one unit wide and high (the squares held need not be adjacent), the
-## count in it, the squares holding a called feature framed. Untestable
-## squares (`testable = FALSE`) sit on the gray "NA" margin at -1 and are
-## never framed.
+## The cells of the grid: one per square in the form of the style's heatmap
+## cells, each one unit wide and high (the squares held need not be
+## adjacent), the count in it, the squares holding a called feature framed.
+.detectionTiles <- function(fo, fill, maxTest) {
+    list(
+        .heatCells(
+            fo,
+            share = ifelse(
+                .data$testable,
+                0.56 + 0.36 * sqrt(.data$nFeatures / maxTest), 0
+            ),
+            text = TRUE, unit = 1
+        ),
+        .detectionFrame(fo),
+        .tileTextLayer(
+            fo, .data$label,
+            .inkOnScale(
+                ifelse(.data$testable, .data$nFeatures, NA_real_), fill
+            )
+        )
+    )
+}
+
+## The same squares as points of one size, for groups whose squares are too
+## narrow for a count: a dark ring stands around the points that hold a
+## called feature, which are drawn last.
+.detectionPoints <- function(fo) {
+    pick <- function(called) {
+        function(d) {
+            d[(d$called & d$testable) == called, , drop = FALSE]
+        }
+    }
+    list(
+        .geomPoints(fo, data = pick(FALSE), sizeScale = 0.8),
+        ggplot2::geom_point(
+            data = pick(TRUE), shape = 21L, fill = "white",
+            colour = .reservedColors[["ink"]],
+            size = 1.45 * fo$sizes$point, stroke = 0.5
+        ),
+        .geomPoints(fo, data = pick(TRUE), sizeScale = 0.8)
+    )
+}
+
+## The panel of the grid. Untestable squares (`testable = FALSE`) sit on the
+## gray "NA" margin below zero and are never framed.
 .detectionGridPanel <- function(gd, meta, fo) {
+    room <- .detectionRoom(meta)
+    points <- identical(room, "point")
+    margin <- c(
+        .detectionNaAt(meta$nDenominator, room),
+        .detectionNaAt(meta$nNumerator, room)
+    )
     hasTestable <- any(gd$testable)
     hasEmptyDen <- any(is.na(gd$detectedDenominator))
     hasEmptyNum <- any(is.na(gd$detectedNumerator))
@@ -202,41 +311,37 @@ NULL
         na.value = .reservedColors[["notSignificant"]]
     )
     ## Square cells unless the call sets or frees the panel shape.
-    tiles <- if (!is.null(fo$opts$aspect)) NULL else ggplot2::coord_fixed()
+    tiles <- if (points || !is.null(fo$opts$aspect)) {
+        NULL
+    } else {
+        ggplot2::coord_fixed()
+    }
     excl <- isTRUE(meta$excludeMissing)
     ggplot2::ggplot(gd, ggplot2::aes(
         x = ifelse(
-            is.na(.data$detectedDenominator), -1, .data$detectedDenominator
+            is.na(.data$detectedDenominator), margin[1L],
+            .data$detectedDenominator
         ),
         y = ifelse(
-            is.na(.data$detectedNumerator), -1, .data$detectedNumerator
+            is.na(.data$detectedNumerator), margin[2L],
+            .data$detectedNumerator
         ),
         fill = ifelse(.data$testable, .data$nFeatures, NA_real_)
     )) +
-        .heatCells(
-            fo,
-            share = ifelse(
-                .data$testable,
-                0.56 + 0.36 * sqrt(.data$nFeatures / maxTest), 0
-            ),
-            text = TRUE, unit = 1
-        ) +
-        .detectionMarginRules(hasEmptyDen, hasEmptyNum, fo) +
-        .detectionFrame(fo) +
-        .tileTextLayer(
-            fo, .data$label,
-            .inkOnScale(
-                ifelse(.data$testable, .data$nFeatures, NA_real_), fill
-            )
-        ) +
+        (if (points) {
+            .detectionPoints(fo)
+        } else {
+            .detectionTiles(fo, fill, maxTest)
+        }) +
+        .detectionMarginRules(hasEmptyDen, hasEmptyNum, fo, margin / 2) +
         fill + tiles +
         do.call(
             ggplot2::scale_x_continuous,
-            .detectionAxisScale(meta$nDenominator, hasEmptyDen)
+            .detectionAxisScale(meta$nDenominator, hasEmptyDen, room)
         ) +
         do.call(
             ggplot2::scale_y_continuous,
-            .detectionAxisScale(meta$nNumerator, hasEmptyNum)
+            .detectionAxisScale(meta$nNumerator, hasEmptyNum, room)
         ) +
         ggplot2::labs(
             x = .detectionAxisLabel(meta$denominator, meta$nDenominator, excl),
@@ -264,54 +369,19 @@ NULL
     list(ink)
 }
 
-## Text-only feature-list panel helper (plotDetection() itself draws a single
-## full-width grid with numbered badges and a caption key): one line of text
-## per row of `ld` under `heading`, with discrete blanked axes.
-.detectionListPanel <- function(ld, heading, fo) {
-    if (nrow(ld) == 0L) {
-        ld <- data.frame(feature = factor(""), line = "None.")
-    }
-    blank <- ggplot2::element_blank()
-    noAxes <- stats::setNames(
-        rep(list(blank), 8L),
-        paste0("axis.", rep(c("line", "text", "ticks", "title"), each = 2L),
-               c(".x", ".y"))
-    )
-    ggplot2::ggplot(ld, ggplot2::aes(x = "", y = .data$feature)) +
-        ggplot2::geom_text(
-            ggplot2::aes(label = .data$line), hjust = 0,
-            size = fo$sizes$text, colour = .reservedColors[["ink"]]
-        ) +
-        ggplot2::scale_x_discrete(
-            breaks = NULL, expand = ggplot2::expansion(add = c(0, 1))
-        ) +
-        ggplot2::scale_y_discrete(breaks = NULL) +
-        ggplot2::coord_cartesian(clip = "off") +
-        ggplot2::labs(subtitle = heading) +
-        do.call(ggplot2::theme, c(noAxes, list(
-            panel.grid = blank, panel.background = blank, panel.border = blank
-        )))
-}
-
-## Width share helper estimating how much of `fo$spec$width` the widest line
-## in `ld$line` would occupy at the plot's text size (Helvetica widths plus
-## 20% margin, minimum 0.3; `NA` above 0.7).
-.detectionListShare <- function(ld, fo) {
-    widest <- 1.2 * .widestLinePt(ld$line, fo$sizes$text * ggplot2::.pt)
-    share <- max(0.3, (widest / 72.27 * 25.4 + 8) / fo$spec$width)
-    if (share > 0.7) NA_real_ else share
-}
-
 ## The title and subtitle, from the stored metadata.
 .detectionHeadings <- function(tbl, meta) {
-    test <- if (identical(meta$method, "fisher")) {
+    test <- if (!identical(meta$method, "fisher")) {
+        "two-part permutation test"
+    } else if (is.null(meta$nBatches)) {
         "Fisher's exact test"
     } else {
-        "two-part permutation test"
+        sprintf("Fisher's exact test within %d batches", meta$nBatches)
     }
     nUntestable <- sum(
-        tbl$tested & (is.na(tbl$pValue) | tbl$nNumerator <= 0L |
-                          tbl$nDenominator <= 0L)
+        tbl$tested & (
+            is.na(tbl$pValue) | tbl$nNumerator <= 0L | tbl$nDenominator <= 0L
+        )
     )
     testedText <- if (nUntestable > 0L) {
         sprintf(
@@ -328,10 +398,15 @@ NULL
         subtitle = sprintf(
             paste(
                 "%s, %d counted, %d called at %s-adjusted",
-                "p <= %s (framed) | smallest possible p %s"
+                "p <= %s (%s) | smallest possible p %s"
             ),
             testedText, sum(tbl$counted), sum(tbl$called),
             meta$adjustMethod, format(meta$alpha),
+            if (identical(.detectionRoom(meta), "point")) {
+                "ringed"
+            } else {
+                "framed"
+            },
             .formatSmallP(meta$minPValueDesign)
         )
     )
@@ -436,8 +511,10 @@ NULL
 
 ## The figure: full-width grid panel with numbered badges [1]..[k] on framed
 ## squares and a matching caption key linking each badge to its features.
+## Where the squares have no room for a badge, the caption names the features.
 .detectionSinglePanel <- function(grid, ld, heads, fo, labels, gd, tbl, meta) {
-    hasKey <- !is.null(gd) && !is.null(tbl) && !is.null(meta)
+    hasKey <- !is.null(gd) && !is.null(tbl) && !is.null(meta) &&
+        identical(.detectionRoom(meta), "key")
     cap <- if (hasKey) {
         .detectionKeyCaption(gd, tbl, meta, ld, labels, heading = heads$list)
     } else {
@@ -495,13 +572,21 @@ NULL
 #' group, `pValue = NA`) is drawn separately on a gray `"NA"` margin and is
 #' never framed as called. Every label is read from the stored result.
 #'
-#' Detected or not has few possible outcomes per feature, so many features
-#' fall on one square: points would lie on top of each other, which is why
-#' the result is drawn as counts.
+#' The more samples a group has, the smaller the squares. With more than 12
+#' samples in a group the frames carry no number and the caption names the
+#' listed features alone. With more than 24, the squares are too narrow for a
+#' count: each occupied square is drawn as a point in the color of its count,
+#' with a dark ring around those that hold a called feature. `plotData()`
+#' returns the counts in every case.
 #'
-#' Defaults of this plot: square cells (`aspect = FALSE` frees them) and the
-#' color bar below the panel with whole numbers (every count up to six, a few
-#' round numbers beyond). Cells in plasma, by the square root of the count
+#' In small groups, detected or not has few possible outcomes per feature, so
+#' many features fall on one square: a point per feature would hide the
+#' others, which is why the result is drawn as counts.
+#'
+#' Defaults of this plot: square cells, or a square panel of points
+#' (`aspect = FALSE` frees either), and the color bar below the panel with
+#' whole numbers (every count up to six, a few round numbers beyond). Cells
+#' and points in plasma, by the square root of the count
 #' (viridis with `palette = "viridis"`); each count in dark charcoal or white,
 #' whichever reads better on its cell. Around separate cards or discs, the
 #' frame is a dark charcoal outline. On touching tiles, where it lies on the
@@ -569,5 +654,9 @@ plotDetection <- function(
         .detectionGridPanel(gd, hit$meta, fo), ld, heads, fo, labels,
         gd = gd, tbl = hit$tbl, meta = hit$meta
     )
-    .finishFigure(p, fo, "contrast", defaults = list(legend = "bottom"))
+    ## Points stand in a square panel whatever the sizes of the groups.
+    square <- identical(.detectionRoom(hit$meta), "point")
+    .finishFigure(p, fo, "contrast", defaults = list(
+        legend = "bottom", aspect = if (square) 1
+    ))
 }

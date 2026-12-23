@@ -29,7 +29,8 @@ positions. Instead, it validates optional columns whenever you provide them:
 - `colData(x)$sampleType`: sample role. Main roles are `"study"`, `"pooledQC"`,
   `"dilutionQC"`, and `"reference"`. Blank roles are `"processBlank"` and
   `"solventBlank"`.
-- `colData(x)$injectionOrder`: positive numbers giving run sequence.
+- `colData(x)$injectionOrder`: the position of each sample in the run
+  (1, 2, 3, and so on).
 - `colData(x)$batch`: analytical batch identifier.
 - `colData(x)$osmolality` (or `specificGravity`, `proteinContent`,
   `cellCount`, `sampleWeight`, `totalLipid`): measured sample normalization
@@ -92,7 +93,8 @@ tiers <- c("none", "optional", "qcOrStudy", "required")
 qcCounts <- as.data.frame.matrix(
     table(allMethods$step, factor(allMethods$qcRequirement, levels = tiers))
 )
-qcCounts$worksWithoutQC <- qcCounts$none + qcCounts$optional + qcCounts$qcOrStudy
+qcCounts$worksWithoutQC <- qcCounts$none + qcCounts$optional +
+    qcCounts$qcOrStudy
 qcCounts$total <- rowSums(qcCounts[, tiers])
 knitr::kable(qcCounts)
 ```
@@ -113,7 +115,8 @@ follows without pooled QCs:
 - Quality control (`qcMetrics()`, `filterFeatures()`, `filterSamples()`):
   study-sample detection rates, blank filtering, dilution linearity,
   internal-standard stability, and sample-level outlier checks all run;
-  only pooled-QC RSD and D-ratio require QC-role samples.
+  only the pooled-QC RSD, the D-ratio and the QC detection rule require pooled
+  QCs.
 - Step assessment (`assess*()`), inference, and modeling:
   - `assessNormalization()` (with a measured factor or symmetry and
     disagreement diagnostics), `assessTransformation()`, `assessImputation()`,
@@ -144,11 +147,12 @@ four distinct things:
    of one study aliquot): repeated injections of one material (Broadhurst et
    al., 2018; Kirwan et al., 2022), supported via `qcSamples`.
 2. Synthetic QC rows built by averaging different study samples or
-   interpolating across them in a sliding window. MastroLab refuses to fabricate fake QC rows because a pooled
-   QC measures technical variation of one invariant material. Averaging
-   different biological samples mixes biological variation into the technical
-   estimate, hides the randomization assumption, and corrupts the precision
-   metrics of Broadhurst and mQACC (RSD and D-ratio).
+   interpolating across them in a sliding window. MastroLab refuses to
+   fabricate fake QC rows because a pooled QC measures technical variation of
+   one invariant material. Averaging different biological samples mixes
+   biological variation into the technical estimate, hides the randomization
+   assumption, and corrupts the precision metrics of Broadhurst and mQACC (RSD
+   and D-ratio).
 3. A mathematical median reference spectrum for dilution normalization
    (Dieterle et al., 2006), built into `normalizeSamples(x, method = "pqn")`
    (and `"mdfc"`) without pretending to be a QC injection.
@@ -171,8 +175,8 @@ On a QC-free dataset with `colData(x)$injectionOrder`, `checkData()` reports
 summary of within-batch study-sample run-order association. That summary
 (`$studyDrift`) uses a within-batch nested F-test of orthogonal polynomials on
 Blom rank-normal scores against within-batch ranked `injectionOrder` (BH FDR <
-0.05), requiring at least 8 active study samples per batch. `$studyDrift` gives no
-drift verdict and names no correction: an association with run order is drift
+0.05), requiring at least 8 active study samples per batch. `$studyDrift` gives
+no drift verdict and names no correction: an association with run order is drift
 only if the order was randomized with respect to the groups, and this check
 cannot establish that.
 

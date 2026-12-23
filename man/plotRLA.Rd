@@ -144,7 +144,9 @@ Sample roles take the default role colors (see \code{plotRunOrder()});
 \itemize{
 \item A \code{MastroExperiment} on which \code{qcMetrics()} has been run. Samples are
 placed by \code{colData(x)$injectionOrder} when it exists, otherwise by
-their position among the active samples.
+their position among the active samples. When the run order starts again
+in every batch, the batches given to \code{qcMetrics()} are placed one after the
+other.
 }
 }
 

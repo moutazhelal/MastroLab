@@ -16,7 +16,7 @@ NULL
 ## The line under every stop of `readTemplate()`.
 .templateNamed <- function() {
     c("i" = "The template: {.code {(.templateCall)}}. Its rules: the article
-             \"Which shape is my table?\".")
+            \"Which shape is my table?\".")
 }
 
 ## Texts as a message shows them (`.showText()`), at most `most` of them.
@@ -32,20 +32,22 @@ NULL
 ## where such texts are declared; on any other stop, one neutral line.
 .templateReaderLines <- function(e) {
     said <- gsub("\\s+", " ", conditionMessage(e))
-    if (grepl("hold text that is not a number and is not declared", said,
-              fixed = TRUE)) {
+    if (grepl(
+        "hold text that is not a number and is not declared", said,
+        fixed = TRUE
+    )) {
         return(c(
             "i" = "{.fn readTemplate} declares nothing beyond the template.
-                   If this workbook differs from it, for example with texts
-                   in its value cells, it is read with {.fn readTable}, which
-                   declares such texts with {.arg tokens}.",
+                If this workbook differs from it, for example with texts
+                in its value cells, it is read with {.fn readTable}, which
+                declares such texts with {.arg tokens}.",
             .templateNamed()
         ))
     }
     c("i" = "This workbook does not follow the template
-             ({.code {(.templateCall)}}); the article \"Which shape is my
-             table?\" shows the template and how {.fn readTable} reads other
-             tables.")
+            ({.code {(.templateCall)}}); the article \"Which shape is my
+            table?\" shows the template and how {.fn readTable} reads other
+            tables.")
 }
 
 ## A stop of the general reader under `readTemplate()`: its message as it
@@ -70,10 +72,10 @@ NULL
     }
     .mastroAbort(c(
         "{.fn readTemplate} has no {.arg scale}, and {.arg steps} declares
-         transformed values ({.val transformed}).",
+        transformed values ({.val transformed}).",
         "x" = "Read here, they would be recorded on the linear scale.",
         "i" = "A table of transformed values is read with {.fn readTable},
-               where its scale is declared, e.g. {.code scale = \"log\"}.",
+            where its scale is declared, e.g. {.code scale = \"log\"}.",
         .templateNamed()
     ))
 }
@@ -89,9 +91,9 @@ NULL
         .mastroAbort(c(
             "{.path {basename(file)}} is not an .xlsx workbook.",
             "x" = "The template is one .xlsx workbook with two sheets,
-                   {.val values} and {.val samples}.",
+                {.val values} and {.val samples}.",
             "i" = "Save the workbook as .xlsx in your spreadsheet program. A
-                   table in another file is read with {.fn readTable}.",
+                table in another file is read with {.fn readTable}.",
             .templateNamed()
         ))
     }
@@ -106,13 +108,13 @@ NULL
     if (length(lacking) > 0L) {
         .mastroAbort(c(
             "The workbook {.path {basename(file)}} has no sheet
-             {(.joinQuoted(lacking))}; its sheets are
-             {(.joinQuoted(sheets))}.",
+            {(.joinQuoted(lacking))}; its sheets are
+            {(.joinQuoted(sheets))}.",
             "x" = "The template has two sheets: {.val values}, one row per
-                   metabolite and one column per sample, and {.val samples},
-                   one row per sample.",
+                metabolite and one column per sample, and {.val samples},
+                one row per sample.",
             "i" = "Name the sheets as in the template. A workbook of another
-                   shape is read with {.fn readTable}.",
+                shape is read with {.fn readTable}.",
             .templateNamed()
         ))
     }
@@ -121,7 +123,7 @@ NULL
 ## The header line of the stops on a missing column.
 .templateHeaderLine <- function() {
     c("i" = "The header is the first row of the sheet, with nothing above it:
-             no title, no note.")
+            no title, no note.")
 }
 
 ## Excel error cells in `grid`, ordered by row then column, each with its A1
@@ -144,12 +146,12 @@ NULL
     }
     .mastroAbort(c(
         "{(sum(grid$error))} cell(s) of the sheet {.val samples} hold an Excel
-         error value: {(.templateSampleErrorList(grid))}.",
+        error value: {(.templateSampleErrorList(grid))}.",
         "x" = "In the template, no cell of the sheet {.val samples} may hold
-               an Excel error value (such as {.val #N/A} or {.val #DIV/0!}).",
+            an Excel error value (such as {.val #N/A} or {.val #DIV/0!}).",
         "i" = "Correct or clear these cells in the sheet {.val samples}. A
-               table that keeps an Excel error code as text in a sample
-               column is read with {.fn readTable}.",
+            table that keeps an Excel error code as text in a sample
+            column is read with {.fn readTable}.",
         .templateNamed()
     ))
 }
@@ -160,16 +162,17 @@ NULL
     if (is.null(merges) || nrow(merges) == 0L) {
         return(invisible(NULL))
     }
-    merges <- merges[order(merges$r1, merges$c1, merges$r2, merges$c2), ,
-                     drop = FALSE]
+    merges <- merges[
+        order(merges$r1, merges$c1, merges$r2, merges$c2), , drop = FALSE
+    ]
     .mastroAbort(c(
         "The sheet {.val samples} has merged cells:
-         {(.templateList(.showText(merges$ref)))}.",
+        {(.templateList(.showText(merges$ref)))}.",
         "x" = "In the template, no cells of the sheet {.val samples} are
-               merged: only the top-left cell of a merged range holds a
-               value, so the other cells would be read as missing.",
+            merged: only the top-left cell of a merged range holds a
+            value, so the other cells would be read as missing.",
         "i" = "Unmerge these cells in the sheet {.val samples} and write the
-               value in each row.",
+            value in each row.",
         .templateNamed()
     ))
 }
@@ -191,8 +194,9 @@ NULL
         places <- if (is.null(sheetCols)) {
             paste("positions", paste(pos, collapse = ", "))
         } else {
-            paste("columns", paste(.columnLetters(sheetCols[pos]),
-                                   collapse = ", "))
+            paste("columns", paste(
+                .columnLetters(sheetCols[pos]), collapse = ", "
+            ))
         }
         sprintf("%s (%s)", .showText(h), places)
     }, character(1), USE.NAMES = FALSE)
@@ -211,12 +215,12 @@ NULL
     }
     .mastroAbort(c(
         "The sheet {.val samples} has repeated column heading(s):
-         {(.templateSampleDupList(heads, dups, sheetCols))}.",
+        {(.templateSampleDupList(heads, dups, sheetCols))}.",
         "x" = "In the template, every column of the sheet {.val samples} has
-               a heading of its own; headings are never renamed to make them
-               unique.",
+            a heading of its own; headings are never renamed to make them
+            unique.",
         "i" = "Give each column of the sheet {.val samples} its own heading,
-               or remove the duplicate column.",
+            or remove the duplicate column.",
         .templateNamed()
     ))
 }
@@ -240,11 +244,11 @@ NULL
     }
     .mastroAbort(c(
         "{length(k)} column(s) of the sheet {.val samples} have no heading:
-         {(.templateSampleEmptyPlaces(k, sheetCols))}.",
+        {(.templateSampleEmptyPlaces(k, sheetCols))}.",
         "x" = "In the template, every column of the sheet {.val samples} has
-               a heading of its own.",
+            a heading of its own.",
         "i" = "Write a heading over each such column, or delete the column if
-               it holds nothing you need.",
+            it holds nothing you need.",
         .templateNamed()
     ))
 }
@@ -253,15 +257,12 @@ NULL
 ## after checking its XML structure for Excel error cells (`t="e"`) and merged
 ## cells, and without silently renaming repeated or empty column headings
 ## (`.name_repair = "minimal"`).
-.readTemplateSamples <- function(file, verbose) {
+.readTemplateSamples <- function(file) {
     src <- .withTemplateReader(.readTableSource(file, "samples"))
     .checkTemplateSampleErrors(src$grid)
     .checkTemplateSampleMerges(src$merges)
-    read <- function() {
-        readxl::read_excel(file, sheet = "samples", .name_repair = "minimal")
-    }
     samples <- .withReadxl(
-        if (isTRUE(verbose)) read() else suppressMessages(read()),
+        readxl::read_excel(file, sheet = "samples", .name_repair = "minimal"),
         file, "samples"
     )
     sheetCols <- .templateSampleCols(src$grid, ncol(samples))
@@ -270,12 +271,12 @@ NULL
     if (length(lacking) > 0L) {
         .mastroAbort(c(
             "The sheet {.val samples} has no column {(.joinQuoted(lacking))};
-             its headings are {(.templateList(.showText(names(samples))))}.",
+            its headings are {(.templateList(.showText(names(samples))))}.",
             "x" = "In the template, the sheet {.val samples} has the columns
-                   {.val sampleId} (the sample IDs, as they head the value
-                   columns) and {.val sampleType} (the role of each sample).",
+                {.val sampleId} (the sample IDs, as they head the value
+                columns) and {.val sampleType} (the role of each sample).",
             "i" = "Keep the headings of the sheet {.val samples} as they are in
-                   the template.",
+                the template.",
             .templateHeaderLine(),
             .templateNamed()
         ))
@@ -337,9 +338,10 @@ NULL
     if (is.na(k)) {
         return(invisible(NULL))
     }
-    cells <- .withReadxl(suppressMessages(readxl::read_excel(
-        file, sheet = "samples", col_types = "list", trim_ws = FALSE
-    )), file, "samples")[[k]]
+    cells <- .withReadxl(readxl::read_excel(
+        file, sheet = "samples", col_types = "list", trim_ws = FALSE,
+        .name_repair = "minimal"
+    ), file, "samples")[[k]]
     found <- .templateOrderCells(cells, .keyText(samples$sampleId))
     if (length(found) == 0L) {
         return(invisible(NULL))
@@ -347,18 +349,18 @@ NULL
     texts <- any(vapply(cells, is.character, logical(1)))
     .mastroAbort(c(
         "{length(found)} cell(s) of the column {.val injectionOrder} of the
-         sheet {.val samples} do not hold a positive whole number:
-         {(.templateOrderList(found))}.",
+        sheet {.val samples} do not hold a positive whole number:
+        {(.templateOrderList(found))}.",
         "x" = "The injection order is the place of each sample in its run: a
-               positive whole number, typed as a number, for every sample.",
+            positive whole number, typed as a number, for every sample.",
         if (texts) {
             c("i" = "A number typed as text (after an apostrophe, or in a cell
-                     formatted as text) is a text here: convert the column to
-                     numbers in your spreadsheet program.")
+                    formatted as text) is a text here: convert the column to
+                    numbers in your spreadsheet program.")
         },
         "i" = "Write a positive whole number in each of these cells, or leave
-               the column out of the sheet if the injection order is not
-               known.",
+            the column out of the sheet if the injection order is not
+            known.",
         .templateNamed()
     ))
 }
@@ -373,7 +375,7 @@ NULL
     if (!is.null(ionMode) && !(oneMode && ionMode %in% .validIonModes)) {
         .mastroAbort(
             "{.arg ionMode} must be {.val positive} or {.val negative}, or
-             NULL."
+            NULL."
         )
     }
     .checkConstructorArgs("linear", platform)
@@ -385,13 +387,13 @@ NULL
     if (any(empty)) {
         .mastroAbort(c(
             "{sum(empty)} row(s) of the sheet {.val samples} have no sample
-             ID: an empty cell in the column {.val sampleId}, in row(s)
-             {(paste(which(empty) + 1L, collapse = \", \"))} of the table (its
-             header row is row 1).",
+            ID: an empty cell in the column {.val sampleId}, in row(s)
+            {(paste(which(empty) + 1L, collapse = \", \"))} of the table (its
+            header row is row 1).",
             "x" = "Each row of the sheet {.val samples} describes one sample,
-                   named by its sample ID.",
+                named by its sample ID.",
             "i" = "Write the sample ID in each of these rows, or delete the
-                   rows that describe no sample.",
+                rows that describe no sample.",
             .templateNamed()
         ))
     }
@@ -399,9 +401,9 @@ NULL
     if (length(dups) > 0L) {
         .mastroAbort(c(
             "Sample ID(s) occur more than once in the column {.val sampleId}
-             of the sheet {.val samples}: {(.templateList(.showText(dups)))}.",
+            of the sheet {.val samples}: {(.templateList(.showText(dups)))}.",
             "x" = "Each sample has one row in {.val samples}, and its sample
-                   ID heads one column of {.val values}.",
+                ID heads one column of {.val values}.",
             "i" = "Give each sample one row, with a sample ID of its own.",
             .templateNamed()
         ))
@@ -426,13 +428,13 @@ NULL
     }
     .mastroAbort(c(
         "Entries of the column {.val sampleType} of the sheet {.val samples}
-         are not sample types of MastroLab (sample IDs in brackets):
-         {(.templateList(.templateTypesFound(samples, bad)))}.",
+        are not sample types of MastroLab (sample IDs in brackets):
+        {(.templateList(.templateTypesFound(samples, bad)))}.",
         "x" = "The template takes the sample types of MastroLab:
-               {.val {(.validSampleTypes)}}.",
+            {.val {(.validSampleTypes)}}.",
         "i" = "Write one of them for each sample. A table that names the roles
-               otherwise (for example {.val QC}) is read with {.fn readTable},
-               which declares such labels with {.arg roleLabels}.",
+            otherwise (for example {.val QC}) is read with {.fn readTable},
+            which declares such labels with {.arg roleLabels}.",
         .templateNamed()
     ))
 }
@@ -449,12 +451,12 @@ NULL
 .abortTemplateNoHeading <- function(tab) {
     .mastroAbort(c(
         "{sum(!nzchar(tab$names))} column(s) of the sheet {.val values} have
-         no heading: {(.unheadedPlaces(tab))}.",
+        no heading: {(.unheadedPlaces(tab))}.",
         "x" = "In the template every column of {.val values} is headed: by
-               {.val metabolite}, by a sample ID, or by the name of what the
-               column says about the metabolites.",
+            {.val metabolite}, by a sample ID, or by the name of what the
+            column says about the metabolites.",
         "i" = "Write a heading over each such column, or delete the column if
-               it holds nothing you need.",
+            it holds nothing you need.",
         .templateNamed()
     ))
 }
@@ -462,9 +464,9 @@ NULL
 .abortTemplateNoMetabolite <- function(heads) {
     .mastroAbort(c(
         "The sheet {.val values} has no column {.val metabolite}; its
-         headings are {(.templateList(.showText(heads)))}.",
+        headings are {(.templateList(.showText(heads)))}.",
         "x" = "In the template, the column headed {.val metabolite} names the
-               metabolites, one per row.",
+            metabolites, one per row.",
         "i" = "Head the column of metabolite names {.val metabolite}.",
         .templateHeaderLine(),
         .templateNamed()
@@ -474,12 +476,12 @@ NULL
 .abortTemplateNoSample <- function(heads, ids) {
     .mastroAbort(c(
         "No column of the sheet {.val values} is headed by a sample ID of the
-         sheet {.val samples}.",
+        sheet {.val samples}.",
         "x" = "Headings of {.val values}: {(.templateList(.showText(heads)))}.
-               Sample IDs of {.val samples}:
-               {(.templateList(.showText(ids)))}.",
+            Sample IDs of {.val samples}:
+            {(.templateList(.showText(ids)))}.",
         "i" = "Head the column of each sample with its sample ID, written
-               exactly as in the column {.val sampleId}.",
+            exactly as in the column {.val sampleId}.",
         .templateNamed()
     ))
 }
@@ -490,13 +492,13 @@ NULL
 .abortTemplateUnmatched <- function(ids) {
     .mastroAbort(c(
         "{length(ids)} sample ID(s) of the sheet {.val samples} head no
-         column of the sheet {.val values}:
-         {(.templateList(.showText(ids)))}.",
+        column of the sheet {.val values}:
+        {(.templateList(.showText(ids)))}.",
         "x" = "In the template the two sheets agree: each sample of
-               {.val samples} has its column in {.val values}, headed by its
-               sample ID.",
+            {.val samples} has its column in {.val values}, headed by its
+            sample ID.",
         "i" = "Add the column of each of these samples to {.val values}, or
-               delete its row from {.val samples}.",
+            delete its row from {.val samples}.",
         .templateNamed()
     ))
 }
@@ -520,17 +522,17 @@ NULL
 .abortTemplateNumeric <- function(cols) {
     .mastroAbort(c(
         "{length(cols)} column(s) of the sheet {.val values} hold numbers and
-         are not headed by a sample ID of the sheet {.val samples}:
-         {(.templateList(.showText(cols)))}.",
+        are not headed by a sample ID of the sheet {.val samples}:
+        {(.templateList(.showText(cols)))}.",
         "x" = "Such a column is either a sample without its row in
-               {.val samples}, or a column that describes the metabolites with
-               numbers, such as a mass. {.fn readTemplate} does not guess
-               which.",
+            {.val samples}, or a column that describes the metabolites with
+            numbers, such as a mass. {.fn readTemplate} does not guess
+            which.",
         "i" = "If it is a sample, add its row to the sheet {.val samples}.",
         "i" = "In the template a column that describes the metabolites holds
-               text. A table that describes them with numbers is read with
-               {.fn readTable}, which declares such columns in
-               {.arg annotation}.",
+            text. A table that describes them with numbers is read with
+            {.fn readTable}, which declares such columns in
+            {.arg annotation}.",
         .templateNamed()
     ))
 }
@@ -684,7 +686,7 @@ readTemplate <- function(
     .checkTemplateArgs(steps, ionMode, platform)
     .checkTemplateFile(file)
     .checkTemplateSheets(file)
-    samples <- .readTemplateSamples(file, verbose)
+    samples <- .readTemplateSamples(file)
     ids <- .keyText(samples$sampleId)
     annotation <- .templateAnnotation(file, ids)
     .withTemplateReader(readTable(

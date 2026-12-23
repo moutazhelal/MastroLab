@@ -35,7 +35,9 @@ only 3--4 values left in a group).
 }}
 
 \item{covariates}{Optional character vector of covariate columns in
-\code{colData(x)} (adjusted when \code{method = "limma"}).}
+\code{colData(x)} (adjusted when \code{method = "limma"}). Include \code{"batch"} when
+the samples come from several batches. Numbers, dates and text enter the
+model as described in \code{?testContrast}.}
 
 \item{block}{Optional subject-blocking column in \code{colData(x)} (supported when
 \code{method = "limma"} via \code{limma::duplicateCorrelation()}). Refuses blocks
@@ -187,7 +189,9 @@ is mixed in or when detection limits differ between batches.
 \examples{
 ex <- normalizeSamples(exampleData(), method = "pqn", verbose = FALSE)
 ex <- transformValues(ex, method = "log", verbose = FALSE)
-ex <- testANOVA(ex, group = "group", verbose = FALSE)
+ex <- testANOVA(
+    ex, group = "group", covariates = "batch", verbose = FALSE
+)
 head(results(ex, "anova"))
 }
 \references{

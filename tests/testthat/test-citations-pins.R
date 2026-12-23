@@ -213,7 +213,13 @@ test_that("normalizeSamples documentation describes blank handling", {
     rd <- sourceText("man", "normalizeSamples.Rd")
     skip_if(is.null(rox) || is.null(rd), "package source not available")
     for (s in c(rox, rd)) {
-        expect_match(s, "uses all active non-blank samples", fixed = TRUE)
+        expect_match(
+            s, "uses all active samples except blanks", fixed = TRUE
+        )
+        expect_match(
+            s, "and dilution QCs, so that neither pulls the reference spectrum",
+            fixed = TRUE
+        )
         expect_match(s, "blanks are left out of the reference", fixed = TRUE)
     }
 })

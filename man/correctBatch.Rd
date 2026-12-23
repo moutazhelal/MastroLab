@@ -42,7 +42,8 @@ definition (for example \code{parPrior}, \code{meanOnly}, or \code{k}).}
 \code{"reference"} for concurrent reference materials; \code{"batchRatio"} also
 accepts \code{"study"} in balanced QC-free cohorts. Methods \code{"limmaBatch"},
 \code{"combat"}, \code{"ruvIS"}, and \code{"eigenMS"} always fit on all active samples
-and refuse a \code{fitOn} subset (\code{mastro_error_requirement}).}
+(\code{"eigenMS"} on those with a group label) and refuse a \code{fitOn} subset
+(\code{mastro_error_requirement}).}
 
 \item{qcSamples}{Optional character, integer, or logical vector naming
 repeated injections that play the QC role when pooled QCs are absent.}

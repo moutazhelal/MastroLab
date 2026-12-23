@@ -83,7 +83,7 @@ With \code{n} active samples, \code{Rtsne} needs \code{3 * perplexity <= n - 1}.
 \code{n >= 93} and a smaller value otherwise (for example 4 for \code{n = 15}, or 2
 for \code{n} from 7 to 11). A message says so whenever the value is below 30,
 and the value used is stored with the embedding and in provenance.
-\item An explicit \code{perplexity} is never changed: it must be below
+\item An explicit \code{perplexity} is never changed: it must be at most
 \code{(n - 1) / 3}, otherwise the call stops with the limit.
 \item Fewer than 7 active samples are refused.
 }

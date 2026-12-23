@@ -69,6 +69,7 @@ NULL
             class = "mastro_error_requirement"
         )
     }
+    ## A constant variable has no correlation: NA, drawn in gray.
     corMat <- suppressWarnings(stats::cor(
         mat, use = "pairwise.complete.obs", method = method
     ))

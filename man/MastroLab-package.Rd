@@ -67,7 +67,7 @@ takes full responsibility for it.
 Useful links:
 \itemize{
   \item \url{https://github.com/moutazhelal/MastroLab}
-  \item \url{https://moutazhelal.github.io/MastroLab}
+  \item \url{https://moutazhelal.github.io/MastroLab/}
   \item Report bugs at \url{https://github.com/moutazhelal/MastroLab/issues}
 }
 

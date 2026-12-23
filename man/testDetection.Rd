@@ -19,7 +19,8 @@ testDetection(
   alpha = 0.05,
   nPermutations = 99999L,
   seed = 42L,
-  verbose = TRUE
+  verbose = TRUE,
+  batch = NULL
 )
 }
 \arguments{
@@ -83,6 +84,11 @@ leaving the session's random state and kinds unchanged.}
 
 \item{verbose}{Logical scalar (\code{TRUE} by default); when \code{FALSE}, progress
 and summary messages are suppressed while warnings remain visible.}
+
+\item{batch}{Name of the column of \code{colData(x)} that holds the batches
+(usually \code{"batch"}), to compare the groups within the batches, or
+\code{NULL} (default). Available for \code{"fisher"} with
+\code{excludeMissing = FALSE}.}
 }
 \value{
 The updated \code{MastroExperiment}, with one row-aligned \code{DataFrame}
@@ -96,8 +102,9 @@ one provenance entry. Table columns:
 (counts of \code{"missing"} cells in the numerator group, denominator
 group, and combined).
 \item Effect and direction: \code{detectionRateDiff} (numerator minus
-denominator) and \code{moreOftenIn} (the group detecting the feature more
-often, or \code{NA} when equal). For \code{"twoPart"}, also \code{statistic}.
+denominator; with \code{batch}, within the batches) and \code{moreOftenIn} (the
+group detecting the feature more often, or \code{NA} when equal). For
+\code{"twoPart"}, also \code{statistic}.
 \item Inference: \code{pValue}, \code{adjPValue} (\code{NA} for features that did not count),
 \code{minPValue} (smallest possible p-value), and \code{counted}.
 \item Status: \code{called} (adjusted p-value at most \code{alpha}: the column to
@@ -118,7 +125,9 @@ attainable p-value across tested patterns.
 \item Two-part procedure summaries: \code{nExactFeatures}, \code{nRandomFeatures},
 \code{exactMinPValue}, \code{mcResolution}, \code{nExactAssignmentsRange}, and
 \code{patternSummary} (counts and minimum p-values by effective group sizes).
-\item Random-number and batch fields: \code{seed}, \code{rngKind}, and \code{batchTable}.
+\item Random-number and batch fields: \code{seed}, \code{rngKind}, \code{batchTable} and,
+with several batches in the test, \code{batch}, \code{nBatches}, and
+\code{nOneGroupBatchSamples} (samples in batches that hold one group only).
 \item Inference-context lock: \code{lock} (as \code{testContrast()} keeps it).
 }
 }
@@ -211,7 +220,8 @@ reason (\code{tested = TRUE}).
 \item \code{"fisher"} (default): the two-sided p-value of Fisher's exact test on
 the table of detected and not detected samples by group, the p-value
 of \code{stats::fisher.test()}. It uses the detections only: \code{from} is not
-used.
+used. With \code{batch}, the groups are compared within the batches (see
+\emph{Batches}).
 \item \code{"twoPart"}: joint test of whether detection frequency, the measured
 values among detected samples, or both differ between the two groups (a
 feature detected in every sample of both groups can still be called on its
@@ -294,11 +304,28 @@ counts, and the message says there is nothing to find.
 
 \section{Batches}{
 
+A feature can be detected less often in one batch than in another. Where
+the groups are uneven over the batches, such a difference counts as a
+difference between the groups unless the test separates the batches. When
+the compared samples come from several batches (\code{colData(x)$batch}) and
+\code{batch} is not given, a message says so.
+
+With \code{batch = "batch"}, Fisher's test compares the groups within each
+batch. The number of samples that detect the feature is held fixed in
+every batch, and the statistic is the number of detections in the first
+group summed over the batches (Birch 1964). The p-value is exact, as in
+\code{stats::mantelhaen.test(exact = TRUE)}, and with one batch it is that of
+Fisher's test. \code{detectionRateDiff} is then the difference within the
+batches, averaged with the weights of Mantel and Haenszel (1959), and a
+feature counts in the adjustment according to how many samples detect it
+in each batch. A batch that holds one of the two groups only adds nothing;
+the message counts its samples. When no batch holds both groups, the test
+stops.
+
 When a compared cell is recorded below a limit and the compared samples
-come from more than one batch (\code{colData(x)$batch}), the message shows
-sample counts by group and batch, and the result stores that table in
-\code{batchTable}. Detection limits can differ from plate to plate. It is shown,
-not tested.
+come from more than one batch, the message shows sample counts by group
+and batch, and the result stores that table in \code{batchTable}, because
+detection limits can differ from plate to plate.
 }
 
 \section{What it needs}{
@@ -342,6 +369,14 @@ genetics. \emph{J R Stat Soc C} 54(1):143-158.
 Bourgon R, Gentleman R, Huber W (2010) Independent filtering increases
 detection power for high-throughput experiments. \emph{Proc Natl Acad Sci
 USA} 107(21):9546-9551. \doi{10.1073/pnas.0914005107}
+
+Birch MW (1964) The detection of partial association, I: the 2 x 2 case.
+\emph{J R Stat Soc B} 26(2):313-324.
+\doi{10.1111/j.2517-6161.1964.tb00564.x}
+
+Mantel N, Haenszel W (1959) Statistical aspects of the analysis of data
+from retrospective studies of disease. \emph{J Natl Cancer Inst} 22(4):719-748.
+\doi{10.1093/jnci/22.4.719}
 
 Phipson B, Smyth GK (2010) Permutation P-values should never be zero:
 calculating exact P-values when permutations are randomly drawn. \emph{Stat

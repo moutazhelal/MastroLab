@@ -45,13 +45,14 @@ layers(mastroFromSE)
 ## Importing from MZmine 3 / 4 and MS-DIAL
 
 `readMzmine()` reads MZmine peak-area CSV tables (`datafile:<sample>:area` or
-`<sample> Peak area`). `readMsdial()` reads the MS-DIAL 5 alignment result export and finds the sample
-columns only from the file's own sample-information rows above the column names.
-Those rows are `Class`, `File type`, `Injection order`, and `Batch ID`. The
-per-class `Average` and `Stdev` columns they mark are left out, and a file
-without these rows stops the import rather than guessing which columns are
-samples. The sample information is kept in `msdial*` columns of
-`colData()`; it is not turned into sample roles, batches or run order for you:
+`<sample> Peak area`). `readMsdial()` reads the MS-DIAL 5 alignment result
+export and finds the sample columns only from the file's own
+sample-information rows above the column names. Those rows are `Class`,
+`File type`, `Injection order`, and `Batch ID`. The per-class `Average` and
+`Stdev` columns they mark are left out, and a file without these rows stops the
+import rather than guessing which columns are samples. The sample information
+is kept in `msdial*` columns of `colData()`; it is not turned into sample
+roles, batches or run order for you:
 
 ```{r import-mzmine-msdial}
 mzFile <- tempfile(fileext = ".csv")
@@ -114,8 +115,9 @@ reimported
 ```
 
 Every object keeps, for each value, what it was at import: measured, not
-detected, below or above a limit, or missing. Processing and imputation do not change this record, and `valueStatus()` returns
-it, one label per feature and sample. Of the `r length(valueStatus(reimported))` values read back here,
+detected, below or above a limit, or missing. Processing and imputation do not
+change this record, and `valueStatus()` returns it, one label per feature and
+sample. Of the `r length(valueStatus(reimported))` values read back here,
 `r sum(valueStatus(reimported) == "measured")` were measured and
 `r sum(valueStatus(reimported) == "missing")` were missing:
 
@@ -127,11 +129,12 @@ table(valueStatus(reimported))
 
 A service laboratory or an instrument's software often delivers results as a
 ready table: a CSV, TSV or Excel file with one row per metabolite, one row per
-sample, or one row per value. `readTable()` reads it from a description of its layout that you give and
-guesses nothing, so every column is declared. Non-numeric text in a value cell,
-such as `n.d.` or `<LOD`, stops the import until `tokens` says what it means.
-The invented file below has one row per metabolite, sample IDs and group labels
-in two header rows, several labels for unmeasured values, and decimal commas:
+sample, or one row per value. `readTable()` reads it from a description of its
+layout that you give and guesses nothing, so every column is declared.
+Non-numeric text in a value cell, such as `n.d.` or `<LOD`, stops the import
+until `tokens` says what it means. The invented file below has one row per
+metabolite, sample IDs and group labels in two header rows, several labels for
+unmeasured values, and decimal commas:
 
 ```{r read-table}
 tokFile <- system.file(
@@ -153,9 +156,11 @@ fromTable <- readTable(
 table(valueStatus(fromTable))
 ```
 
-The article
-[From your spreadsheet to MastroLab](https://moutazhelal.github.io/MastroLab/articles/from-a-spreadsheet.html)
+The article [From your spreadsheet to MastroLab][spreadsheet article]
 shows the other layouts, Excel sheets with several tables, and merged headings.
+
+[spreadsheet article]:
+https://moutazhelal.github.io/MastroLab/articles/from-a-spreadsheet.html
 
 ## Combining positive and negative ion modes
 
@@ -168,8 +173,8 @@ layer states, and provenance synchronized:
   `batch`, and `sampleType`): combine the raw imports. Drift models, batch
   models, transformations with per-mode parameters (`log`, `glog`, `vsn`,
   `clr`, `alr`), and sample-level normalizers run separately per ion mode
-  (`perIonMode = TRUE`), except `measuredFactor` and normalization `eigenMS`
-  (`perIonMode = FALSE` in `methodInfo()`).
+  (`perIonMode = TRUE` in `methodInfo()`), except `measuredFactor`, which
+  applies one measured value per sample to both modes.
 - Separate positive and negative runs (independent acquisition queues or
   batch/drift profiles): assess and correct signal drift first, then run QC
   filtering, batch correction, normalization, and transformation on each mode
@@ -244,7 +249,17 @@ function, which draws the stored results: `plotRSD()` the spread of the pooled
 QCs, `plotRunOrder()` each injection's median signal in run order, and
 `plotMissingness()` how often each feature is missing:
 
-```{r qc-diagnostics-plots, fig.alt = c("Pooled-QC relative standard deviation distribution across features with the QC filtering cutoff marked.", "Median signal intensity across injections in run order, colored by sample type, one panel per batch.", "Feature missing-value rates plotted against mean abundance, with the diagnosed mechanism in the subtitle.")}
+```{r qc-diagnostics-plots}
+#| fig.alt:
+#|   - >-
+#|     Pooled-QC relative standard deviation distribution across features with
+#|     the QC filtering cutoff marked.
+#|   - >-
+#|     Median signal intensity across injections in run order, colored by sample
+#|     type, one panel per batch.
+#|   - >-
+#|     Feature missing-value rates plotted against mean abundance, with the
+#|     diagnosed mechanism in the subtitle.
 ex <- diagnoseMissingness(ex, group = "group", verbose = FALSE)
 results(ex, "missingness")$pattern
 
@@ -261,7 +276,9 @@ instead of printing it; print any of them to see the figure, and use
 pDRatio <- plotDRatio(ex)            # QC spread against study spread
 pRLA <- plotRLA(ex)                  # relative log abundance of each sample
 pIS <- plotInternalStandards(ex)     # internal standards in run order
-pFeatOrder <- plotFeatureOrder(ex, feature = rownames(ex)[1L]) # feature in run order
+pFeatOrder <- plotFeatureOrder(      # feature in run order
+    ex, feature = rownames(ex)[1L]
+)
 pReadiness <- plotReadiness(ex)      # methods the metadata make available
 pLineage <- plotLineage(ex)          # QC RSD and study RLA of each layer
 pFlags <- plotFlags(ex)              # what each QC rule flags
@@ -274,7 +291,11 @@ plotData(pFlags)
 all raw values intact (because `qcMetrics()` ran with `group = "group"` above,
 `filterFeatures()` records `exFiltered` as label-informed with
 `usesLabels = TRUE`). You can override exclusions with `keep` and a recorded
-reason, or reverse them with `includeFeatures()` and `includeSamples()`. Use
+reason, or reverse them with `includeFeatures()` and `includeSamples()`.
+Features that only a detection rule set aside are still tested by
+`testDetection()`, which compares how often each feature was detected in two
+groups: a metabolite present in one group only shows up there, not in a
+fold-change test. Use
 `dropExcluded()` only when you want a physically smaller object, and call
 `reportQC()` to assemble or render an mQACC HTML report:
 

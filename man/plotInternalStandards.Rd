@@ -140,7 +140,8 @@ default role colors (see \code{plotRunOrder()}); \code{colors} names roles.
 \itemize{
 \item A \code{MastroExperiment} on which \code{qcMetrics()} has been run, with
 internal standards in \code{altExp(x, "internal_standards")} and
-\code{colData(x)$injectionOrder}.
+\code{colData(x)$injectionOrder}. When the run order starts again in every
+batch, the batches given to \code{qcMetrics()} are placed one after the other.
 }
 }
 

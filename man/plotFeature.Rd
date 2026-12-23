@@ -186,7 +186,8 @@ ex <- normalizeSamples(exampleData(), method = "pqn", verbose = FALSE)
 ex <- transformValues(ex, method = "log", verbose = FALSE)
 p <- plotFeature(ex, features = rownames(ex)[1:2], group = "group")
 ex <- testContrast(
-    ex, group = "group", contrast = c("treated", "control"), verbose = FALSE
+    ex, group = "group", contrast = c("treated", "control"),
+    covariates = "batch", verbose = FALSE
 )
 plotFeature(ex, topN = 2L, style = "journal")
 }

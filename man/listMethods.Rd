@@ -4,7 +4,7 @@
 \alias{listMethods}
 \title{List registered processing methods}
 \usage{
-listMethods(step = NULL, x = NULL, qcSamples = NULL)
+listMethods(step = NULL, x = NULL, qcSamples = NULL, batch = "batch")
 }
 \arguments{
 \item{step}{Optional character string naming a processing step, or \code{NULL}
@@ -16,6 +16,9 @@ check each method's requirements against.}
 
 \item{qcSamples}{Optional character, integer, or logical vector naming
 repeated injections that play the QC role when pooled QCs are absent.}
+
+\item{batch}{Character string naming a batch column in \code{colData(x)}
+(\code{"batch"} by default).}
 }
 \value{
 A \code{data.frame} of registered methods. Identification columns are

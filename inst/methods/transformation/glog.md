@@ -10,7 +10,7 @@ Use after sample normalization when low-intensity features have inflated log var
 
 ## How it works
 
-Optimizes `lambda` per ion mode to minimize cross-intensity SD heterogeneity, on the `pooledQC` samples when at least 3 are present and otherwise on the study samples. The squared 5th-percentile noise floor is used only when fewer than 3 fitting samples or fewer than 10 usable features remain. Then applies `log2((x - y0) + sqrt((x - y0)^2 + lambda))` (where `y0` is an optional shift parameter, `0` by default) to analytes and same-mode internal standards.
+Optimizes `lambda` per ion mode to minimize cross-intensity SD heterogeneity, on the `pooledQC` samples when at least 3 are present and otherwise on the study samples. The squared 5th-percentile noise floor is used only when fewer than 2 fitting samples or fewer than 10 usable features remain. Then applies `log2((x - y0) + sqrt((x - y0)^2 + lambda))` (where `y0` is an optional shift parameter, `0` by default) to analytes and same-mode internal standards.
 
 ## Assumptions
 

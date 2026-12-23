@@ -44,6 +44,12 @@ drawOrExplain <- function(makePlot, what) {
     }
 }
 
+## Feature names as text: Markdown would read "<met>" as an HTML tag.
+literalNames <- function(tbl) {
+    rownames(tbl) <- gsub("<", "&lt;", rownames(tbl), fixed = TRUE)
+    tbl
+}
+
 printNote <- function(txt) {
     if (length(txt) == 1L && nzchar(txt)) {
         cat(sprintf("> %s\n\n", txt))
@@ -73,7 +79,7 @@ knitr::kable(
 
 ## Methods text
 
-`r repData$methods$text`
+`r if (!is.null(repData$methodsMarkdown)) repData$methodsMarkdown else repData$methods$text`
 
 ```{r featureSections, results='asis'}
 for (nm in names(repData$featureResults)) {
@@ -88,7 +94,7 @@ for (nm in names(repData$featureResults)) {
         printNote(item$flagNote)
         cat(
             knitr::kable(
-                item$topTable, align = "r",
+                literalNames(item$topTable), align = "r",
                 caption = sprintf(
                     paste(
                         "Top features for %s (p- and q-values in",
@@ -114,7 +120,7 @@ for (nm in names(repData$featureResults)) {
         printNote(item$flagNote)
         cat(
             knitr::kable(
-                item$topTable, align = "r",
+                literalNames(item$topTable), align = "r",
                 caption = sprintf(
                     paste(
                         "Features with the smallest p-values for %s",
@@ -203,13 +209,16 @@ for (nm in names(repData$robustness)) {
 ```{r bibtexOut, results='asis'}
 doiOnly <- repData$methods$doiOnly
 if (length(doiOnly) > 0L) {
+    doiLinks <- sprintf(
+        "[%s](https://doi.org/%s)", doiOnly, sub("^doi:", "", doiOnly)
+    )
     cat(sprintf(
         paste(
             "> **%d reference(s) below are DOI-only** (no verified full",
             "reference is on file): %s. Complete them from the DOI before",
             "use.\n\n"
         ),
-        length(doiOnly), paste(doiOnly, collapse = ", ")
+        length(doiOnly), paste(doiLinks, collapse = ", ")
     ))
 }
 if (nzchar(repData$methods$bibtex)) {

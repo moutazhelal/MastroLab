@@ -706,3 +706,25 @@ test_that("qcMetrics works without QCs/IS and respects layer scale rules", {
         class = "mastro_error_input"
     )
 })
+
+test_that("a blank above the limit of quantification is not a clean blank", {
+    role <- rep(c("study", "qc", "processBlank", "solventBlank"), c(3, 3, 2, 1))
+    mat <- matrix(100, 4L, 9L)
+    mat[, 7:9] <- NA
+    mat[3L, 7L] <- 10
+    mat[4L, 9L] <- 50
+    status <- ifelse(is.na(mat), "notDetected", "measured")
+    status[c(1L, 4L), 7:8] <- "aboveLOQ"
+    masks <- list(
+        actFeat = rep(TRUE, 4L), qc = role == "qc", study = role == "study",
+        blank = role %in% c("processBlank", "solventBlank"),
+        processBlank = role == "processBlank",
+        solventBlank = role == "solventBlank"
+    )
+    res <- MastroLab:::.blankQCMetrics(mat, status, masks, limit = 0.2)
+    expect_equal(res$processBlankRatio, c(NA, 0, 0.1, NA))
+    expect_equal(res$solventBlankRatio, c(0, 0, 0, 0.5))
+    expect_equal(res$blankRatio, c(NA, 0, 0.1, 0.5))
+    expect_match(res$note[1L], "blank above the limit of quantification")
+    expect_identical(res$note[2:4], rep("", 3L))
+})

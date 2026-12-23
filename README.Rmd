@@ -59,7 +59,10 @@ pipe <- mastroPipeline(
     transformValues = "log"
 )
 ex <- pretreat(ex, pipe)
-ex <- testContrast(ex, group = "group", contrast = c("treated", "control"))
+ex <- testContrast(ex, group = "group", contrast = c("treated", "control"),
+                   covariates = "batch")
+ex <- testDetection(ex, group = "group", contrast = c("treated", "control"),
+                    batch = "batch")
 plotVolcano(ex)
 methodsText(ex)
 ```
@@ -160,7 +163,8 @@ groups of study samples, with pooled QCs, dilution QCs and blanks. These lines
 compare drift corrections and apply the drift step first, inspect inter-batch
 numbers and align batches with `"batchRatio"` before judging and filtering
 features on `"batchCorrected"`, process from the aligned layer, test treated
-against control, and draw the volcano plot above. On these example data
+against control with batch in the model, and draw the volcano plot above. On
+these example data
 `assessDrift()` names `"none"`, so `correctDrift()` passes the values through
 unchanged, and aligning batches before `qcMetrics()` prevents inter-batch
 offsets from flagging features whose within-batch repeatability is good
@@ -172,6 +176,29 @@ bootstrap interval despite a >10% improvement from a drift fitter), the
 workflow applies `"loess"` as a stated default rather than picking a candidate
 from an unseparated score. Because that fallback was not tested on your data,
 still read `results(ex, "assessDrift")$summary` and inspect `plotRunOrder(ex)`.
+
+`correctBatch()` aligns the batches by their pooled QCs. A difference between
+batches that the pooled QCs do not show stays in the study samples, and when the
+groups are uneven over the batches it counts as a group difference. With
+`covariates = "batch"` the groups are compared within the batches.
+
+`testContrast()` compares amounts, so it cannot judge a metabolite that is
+present in one group and mostly absent in the other: such a feature has few
+measured values, and the filter often sets it aside. `testDetection()` compares
+how often each feature was detected in the two groups, within the batches with
+`batch = "batch"`, and also tests the features that only a detection rule set
+aside. Report both results; on the example data the second test calls no
+feature.
+
+The two batch lines and the arguments `covariates = "batch"` and
+`batch = "batch"` apply to studies with two or more batches. For a single batch,
+leave them out and compute the feature metrics on the drift-corrected values
+with
+`qcMetrics(ex, from = "driftCorrected")`, as in the first recipe of
+[Pipelines at a glance](`r site`articles/pipelines-at-a-glance.html). A table
+without an injection order allows no drift correction: leave out
+`assessDrift()` and `correctDrift()` and start at the batch step or, for a
+single batch, at `qcMetrics(ex, from = "raw")`.
 
 The contrast is tested on the transformed, unimputed values as measured;
 imputation is kept for downstream methods that require a complete matrix (such
@@ -187,8 +214,8 @@ with the assessments.
 
 When sample quotients are strongly asymmetric on a cohort, `normalizeSamples()`
 raises a sampling-aware symmetry warning naming the affected non-blank samples;
-inspect it with `plotSymmetry()` and `assessRobustness()` rather than switching
-methods on the warning alone.
+inspect it with `assessNormalization()`, `plotSymmetry()` and
+`assessRobustness()` rather than switching methods on the warning alone.
 
 <details>
 <summary>The Methods paragraph these lines produce</summary>

@@ -10,11 +10,11 @@ Use when a single internal standard or reference peak provides an exact composit
 
 ## How it works
 
-Replaces zeros if present, takes `log2`, and subtracts the `log2` profile of `referenceIS` (default first same-mode internal standard) or `referenceFeature`, recording the layer as both normalized and transformed.
+Replaces zeros multiplicatively if present (refusing strictly negative inputs), takes `log2`, and subtracts the `log2` profile of `referenceIS` (default first same-mode internal standard) or `referenceFeature`, recording the layer as both normalized and transformed.
 
 ## Assumptions
 
-- **Core assumption:** Chosen reference feature or standard is invariant.
+- **Core assumption:** Chosen reference feature or standard is invariant; differences are log-ratios to the reference, not raw logFC.
 - **Missing values:** accepted without prior imputation.
 - **Biological group labels:** label-free by default (`usesLabels = FALSE`).
 
@@ -32,7 +32,7 @@ Replaces zeros if present, takes `log2`, and subtracts the `log2` profile of `re
 
 ## Where it goes in a pipeline
 
-Run once on an untransformed `"linear"` layer (after any drift correction and optional feature filtering or linear-scale imputation, serving as single-reference normalization and log-ratio transformation) and before `scaleFeatures()`. Records both `normalized` and `transformed` in `layers(x)`; running `normalizeSamples()` afterward emits `mastro_warning_order`, `"halfMin"` imputation is refused on ALR values (`mastro_error_requirement`), and transforming twice is refused (`mastro_error_order`).
+Run once on an untransformed `"linear"` layer (after any drift correction and optional feature filtering or linear-scale imputation, serving as single-reference normalization and log-ratio transformation) and before `scaleFeatures()`. Records both `normalized` and `transformed` in `layers(x)`; combining with a separate sample normalization emits `mastro_warning_order`, `"halfMin"` imputation is refused on ALR values (`mastro_error_requirement`), and transforming twice is refused (`mastro_error_order`).
 
 ## Internal standards
 

@@ -187,7 +187,8 @@ Labels are placed by \code{ggrepel} when it is installed (\code{Suggests}).
 ex <- normalizeSamples(exampleData(), method = "pqn", verbose = FALSE)
 ex <- transformValues(ex, method = "log", verbose = FALSE)
 ex <- testContrast(
-    ex, group = "group", contrast = c("treated", "control"), verbose = FALSE
+    ex, group = "group", contrast = c("treated", "control"),
+    covariates = "batch", verbose = FALSE
 )
 plotVolcano(ex)
 plotVolcano(ex, labels = 3, style = "journal", highlight = "M0001")

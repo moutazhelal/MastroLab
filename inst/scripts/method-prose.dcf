@@ -58,7 +58,20 @@ howItWorks: Within each batch, fits `stats::loess(log2(y) ~
         reports as numerically unstable removes no trend. Widened and
         unstable fits are both counted in the fallback warning, and the
         log records the spans and degrees used (`spanUsed`,
-        `degreeUsed`) next to the requested ones.
+        `degreeUsed`) next to the requested ones. The fit also bounds
+        its noise gain. The fitted value at an injection is a weighted
+        sum of the QC values, and the sum of the squared weights is the
+        variance of the fit in units of the variance of one QC
+        measurement. This gain exceeds 1 where the local polynomial
+        rests on barely more QCs than it has coefficients, and it grows
+        far above 1 where the QCs with a positive weight all lie on one
+        side of a sample (several QCs at the start of a run and the
+        next one much later). The fit keeps it at or below
+        `maxNoiseGain` (default 1) at every corrected injection, first
+        by using a local line and then by widening the span, which
+        moves the fit toward a straight line through the QCs of the
+        batch. The warning counts these fits, and `noiseGainUsed`
+        records the range.
 evidenceNote: MastroLab's base-R local-polynomial QC-RLSC drift smoother
         (Dunn et al. 2011); requires no optional package dependencies.
         Salanon et al. (2026) evaluated LOESS alongside ComBat on a
@@ -434,17 +447,20 @@ whenToUse: Default normalizer for biofluids, plasma, serum, urine and
         extracts when `>= 20` active features per ion mode are measured and
         most features are not unidirectionally regulated. Needs neither pooled
         QCs nor a control group: the default `reference = "all"` builds the
-        reference spectrum from all active non-blank samples (or pass
-        `reference = "pooledQC"` or `"study"`). If the sampling-aware
-        symmetry-factor diagnostic warns, do not switch methods on that
-        warning alone; inspect with `assessNormalization()` and
-        `plotSymmetry()`, use `measuredFactor` when physiological dilution is
-        measured, or compare `"pqn"` against `"mdfc"` in
-        `assessRobustness()`.
+        reference spectrum from all active samples except blanks and
+        dilution QCs (or pass `reference = "pooledQC"` or `"study"`). If the
+        sampling-aware symmetry-factor diagnostic warns, do not switch methods
+        on that warning alone; inspect with `assessNormalization()` and
+        `plotSymmetry()`, and use `measuredFactor` when physiological dilution
+        is measured. In `assessRobustness()`, a disagreement between `"pqn"`
+        and `"mdfc"` can reveal an unbalanced change; their agreement does not
+        confirm a balanced one, because both methods rest on the assumption
+        that most features are unchanged.
 howItWorks: Separately per ion mode, computes the reference spectrum
-        `r_i = median(X[i, fitOn])` (excluding `processBlank` and
-        `solventBlank` under the default `reference = "all"`). From
-        per-feature quotients `q_ij = X_ij / r_i`, it takes sample
+        `r_i = median(X[i, fitOn])` (excluding `processBlank`,
+        `solventBlank`, and `dilutionQC` samples under the default
+        `reference = "all"`). From per-feature quotients
+        `q_ij = X_ij / r_i`, it takes sample
         dilution factor `f_j = median_i(q_ij)` and sets `X'_ij = X_ij /
         f_j` (subtraction on log scale). Requires at least 20 active features
         per ion mode (including inside `featureSubset`). The per-sample usable
@@ -476,13 +492,13 @@ whenToUse: Consider when independent evidence (such as `plotSymmetry()`,
         mode toward the shifted group); do not switch to `mdfc` on a
         symmetry-factor warning alone. Like PQN, MDFC needs neither pooled QCs
         nor a control group (the default `reference = "all"` uses all active
-        non-blank samples). On balanced cohorts with modest fold changes,
-        `pqn` is a simpler default; fixed-bandwidth mode estimation can be
-        noisier when few features are measured or fold-change distributions
-        are broad.
+        samples except blanks and dilution QCs). On balanced cohorts with
+        modest fold changes, `pqn` is a simpler default; fixed-bandwidth mode
+        estimation can be noisier when few features are measured or
+        fold-change distributions are broad.
 howItWorks: Computes `z_ij = log2(X_ij / r_i)` against reference `r_i`,
-        built over all active non-blank samples by default. Assumes the
-        density mode of `z_j` is formed by unchanged features, requires at
+        built over all active samples except blanks and dilution QCs by
+        default. Assumes the density mode of `z_j` is formed by unchanged features, requires at
         least 20 active features per ion mode, finds the modal log2 fold
         change via `stats::density(z_j, bw = 0.30)` (fixed bandwidth, not
         label-tuned), records per-sample usable quotient counts
@@ -496,15 +512,15 @@ references: 10.1021/acsmeasuresciau.4c00047
 
 key: normalization:median
 oneSentence: Scales each sample by its median intensity computed over
-        nearly complete features (`>= 95%` observed across all samples)
+        nearly complete features (`>= 95%` detection across samples)
         so missingness cannot bias factors.
 whenToUse: Use as a simple robust alternative to PQN when feature
         completeness is high. Avoid on heavily left-censored subsets
         without completeness filtering.
 howItWorks: Median normalization (Craig et al. 2006) restricted to
-        features observed in `>= minDetection` (0.95) of all samples
-        being normalized, not only the reference samples. It computes
-        sample medians `m_j`, rescales `f_j = m_j / median(m_fitOn)`,
+        features observed in `>= minDetection` (0.95) of the active
+        non-blank, non-dilution samples, not only the reference samples. It
+        computes sample medians `m_j`, rescales `f_j = m_j / median(m_fitOn)`,
         and divides `X` by `f_j` (subtracts the shift on a log layer). A
         sample whose median rests on fewer than 5 values is named in a
         warning.
@@ -514,9 +530,9 @@ evidenceNote: Scales each sample by its median intensity over features
         normalization alongside five other sample normalizers under
         balanced and unbalanced regulation.
 references: 10.1021/acsmeasuresciau.4c00047
-missingValues: features observed in fewer than `minDetection` of all
-        samples are left out of the factor estimate; no imputation is
-        needed.
+missingValues: features observed in fewer than `minDetection` of the
+        active non-blank, non-dilution samples are left out of the factor
+        estimate; no imputation is needed.
 
 key: normalization:totalSum
 oneSentence: Divides each sample on the linear scale by its total
@@ -526,19 +542,20 @@ whenToUse: Use only as a constant-sum baseline on linear data; rarely
         al. 2024). Never run on log-transformed data.
 howItWorks: Constant-sum normalization (Craig et al. 2006): computes
         `s_j = sum_i(X_ij)` on linear intensities over the features
-        observed in every sample (after any `featureSubset`), `f_j = s_j
-        / median(s_fitOn)`, and `X'_ij = X_ij / f_j`. The number of
-        features summed is recorded in the provenance; the run stops
-        when no feature is complete.
+        observed in every active non-blank, non-dilution sample (after any
+        `featureSubset`), `f_j = s_j / median(s_fitOn)`, and
+        `X'_ij = X_ij / f_j`. The number of features summed is recorded in the
+        provenance; the run stops when no feature is complete.
 evidenceNote: Constant-sum baseline computed over features observed in
-        every sample; Low et al. (2024) evaluated sum normalization
-        alongside five other sample normalizers and showed sensitivity to
-        unbalanced regulation and large abundant-peak changes.
+        every active non-blank, non-dilution sample; Low et al. (2024)
+        evaluated sum normalization alongside five other sample normalizers and
+        showed sensitivity to unbalanced regulation and large abundant-peak
+        changes.
 references: 10.1021/acsmeasuresciau.4c00047
-missingValues: only features observed in every sample enter the sum, and
-        the run stops (`mastro_error_requirement`) when there is none.
-        Filter sparse features or samples first, or name complete
-        features with `featureSubset`.
+missingValues: only features observed in every active non-blank, non-dilution
+        sample enter the sum, and the run stops (`mastro_error_requirement`)
+        when there is none. Filter sparse features or samples first, or name
+        complete features with `featureSubset`.
 
 key: normalization:mstus
 oneSentence: Normalizes linear sample intensities by the sum of
@@ -548,9 +565,9 @@ whenToUse: Use on linear urinary or GC-MS profiles (covering TUPA/TDPA)
         where erratic xenobiotic peaks would distort `totalSum`. Never
         run on log data.
 howItWorks: Selects features detected in `>= minDetection` (0.90) of
-        all samples being normalized, sums their linear intensities per
-        sample, and divides by relative sum factors (Warrack et al.
-        2009).
+        the active non-blank, non-dilution samples, sums their linear
+        intensities per sample, and divides by relative sum factors (Warrack
+        et al. 2009).
 evidenceNote: Sums linear intensities per sample over features detected
         in at least `minDetection` (default `0.90`) of samples; Nam et
         al. (2020) evaluated a useful-peak-area MSTUS variant (TUPA) on
@@ -811,7 +828,7 @@ whenToUse: Use after sample normalization when low-intensity features
 howItWorks: Optimizes `lambda` per ion mode to minimize cross-intensity
         SD heterogeneity, on the `pooledQC` samples when at least 3 are
         present and otherwise on the study samples. The squared
-        5th-percentile noise floor is used only when fewer than 3
+        5th-percentile noise floor is used only when fewer than 2
         fitting samples or fewer than 10 usable features remain. Then
         applies `log2((x - y0) + sqrt((x - y0)^2 + lambda))` (where `y0` is an
         optional shift parameter, `0` by default) to analytes and same-mode
@@ -919,14 +936,15 @@ oneSentence: Replaces zeros multiplicatively and transforms each sample
 whenToUse: Use only for compositional data workflows. Avoid
         in standard biomarker discovery when unbalanced changes shift
         the geometric mean.
-howItWorks: Replaces non-positive entries (`0.65 * LOD` or
-        `zCompositions::cmultRepl`), computes `log2(X)`, and subtracts
-        each sample's mean log2 intensity (recording the layer as both
-        normalized and transformed), applying the same per-sample shift
-        to internal standards. With missing values, each sample's
-        geometric mean is taken over its observed features only, which
-        is biased when samples miss different features: a warning says
-        so.
+howItWorks: Replaces zeros multiplicatively (rescaling positive entries
+        to preserve sample closure via `0.65 * LOD`, or via
+        `zCompositions::cmultRepl`), refuses strictly negative inputs,
+        computes `log2(X)`, and subtracts each sample's mean log2
+        intensity (recording the layer as both normalized and
+        transformed), applying the same per-sample shift to internal
+        standards. With missing values, each sample's geometric mean is
+        taken over its observed features only, which is biased when
+        samples miss different features: a warning says so.
 evidenceNote: Compositional log-ratio transform relative to each
         sample's geometric mean (discussed in Greenacre et al. 2021);
         unbalanced feature changes shift the geometric mean and can
@@ -956,10 +974,11 @@ oneSentence: Transforms positive linear intensities into log2 ratios
         (additive log-ratio).
 whenToUse: Use when a single internal standard or reference peak
         provides an exact compositional denominator across samples.
-howItWorks: Replaces zeros if present, takes `log2`, and subtracts the
+howItWorks: Replaces zeros multiplicatively if present (refusing
+        strictly negative inputs), takes `log2`, and subtracts the
         `log2` profile of `referenceIS` (default first same-mode
-        internal standard) or `referenceFeature`, recording the layer as
-        both normalized and transformed.
+        internal standard) or `referenceFeature`, recording the layer
+        as both normalized and transformed.
 evidenceNote: Exact log-scale equivalent of single-reference ratio
         normalization (Greenacre et al. 2021).
 optionalPackage: none for the default (`zeroMethod = "multiplicative"`);
@@ -972,11 +991,11 @@ pipeline: Run once on an untransformed `"linear"` layer (after any drift
         correction and optional feature filtering or linear-scale
         imputation, serving as single-reference normalization and
         log-ratio transformation) and before `scaleFeatures()`. Records
-        both `normalized` and `transformed` in `layers(x)`; running
-        `normalizeSamples()` afterward emits `mastro_warning_order`,
-        `"halfMin"` imputation is refused on ALR values
-        (`mastro_error_requirement`), and transforming twice is refused
-        (`mastro_error_order`).
+        both `normalized` and `transformed` in `layers(x)`; combining
+        with a separate sample normalization emits
+        `mastro_warning_order`, `"halfMin"` imputation is refused on
+        ALR values (`mastro_error_requirement`), and transforming twice
+        is refused (`mastro_error_order`).
 
 key: transformation:boxCox
 oneSentence: Estimates one maximum-likelihood Box-Cox power `lambda_i

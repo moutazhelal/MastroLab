@@ -60,7 +60,8 @@ NULL
                 "i" = paste(
                     "Add pooled QCs, name substitute QCs with",
                     "{.arg qcSamples}, or see",
-                    "{.code listMethods(\"drift\", x)} for other methods."
+                    "{.code listMethods(\"drift\", x)} with the same",
+                    "{.arg batch} for other methods."
                 )
             ),
             class = "mastro_error_requirement"
@@ -84,7 +85,8 @@ NULL
             ),
             "i" = paste(
                 "Add pooled QCs to these batches or choose a method that",
-                "needs fewer ({.code listMethods(\"drift\", x)})."
+                "needs fewer ({.code listMethods(\"drift\", x)} with the",
+                "same {.arg batch})."
             )
         ),
         class = "mastro_warning_requirement"
@@ -112,8 +114,11 @@ NULL
     for (b in chk$usable) {
         bCols <- which(batchVec == b)
         fitB <- intersect(fitOn, bCols)
-        dfFit <- data.frame(injectionOrder = injectionOrder[fitB])
-        dfAll <- data.frame(injectionOrder = injectionOrder[bCols])
+        ## The line does not depend on the origin of the run order, but a
+        ## least-squares fit drops the slope if the numbers are very large.
+        origin <- mean(injectionOrder[fitB])
+        dfFit <- data.frame(injectionOrder = injectionOrder[fitB] - origin)
+        dfAll <- data.frame(injectionOrder = injectionOrder[bCols] - origin)
         fits <- .callBackend("MetaboCoreUtils", "linear", {
             MetaboCoreUtils::fit_lm(
                 formula = y ~ injectionOrder,
@@ -200,6 +205,23 @@ NULL
 ##   - fewer than 6 observed QC values: degree 1 instead of 2;
 ##   - fewer than 3 observed QC values, or a fit that `stats::loess()` reports
 ##     as numerically unstable: no trend removed for that feature and batch.
+##
+## Enough QCs with a positive weight do not make the fit an average of QC
+## measurements. The fitted value at a position is a weighted sum of the QC
+## values, sum(l_i * y_i), so its variance is sum(l_i^2) times the variance
+## of one QC measurement; this noise gain depends on the QC positions, the
+## span and the degree only (`.loessNoiseGain()`). It exceeds 1 where the
+## local polynomial rests on barely more QCs than it has coefficients and
+## these are unevenly spaced, and it grows without limit where the QCs of a
+## neighborhood all lie on one side of a sample (several QCs at the start
+## of a run and the next one much later): the polynomial is then extended
+## to that sample. The worker keeps the gain at or below `maxNoiseGain`
+## (default 1: the curve is nowhere noisier than a single QC measurement)
+## at every corrected position: it first lowers the degree to 1 and then
+## widens the span, which moves the fit toward the straight line through
+## all QCs of the batch, whose noise gain inside the QC range never
+## exceeds 1. With the default this also replaces the local quadratic by a
+## local line at some positions of batches with about 6 to 8 QCs.
 ## Assumption: drift is a smooth function of injection order within a batch
 ## and the `fitOn` QCs bracket the samples to correct.
 .loessMinObs <- 3L
@@ -236,11 +258,72 @@ NULL
     (nObs + 1) / nObs
 }
 
+## Weights of the local polynomial that `stats::loess(surface = "direct")`
+## evaluates at each position of `xEval`: row j holds the l_i with
+## fitted(xEval[j]) = sum(l_i * y_i). The neighborhood radius is the distance
+## to the q-th nearest QC (q = floor(n * span)), times sqrt(span) for a span
+## above 1; the weights are tricube. Closed form for degree 0, 1 and 2.
+.loessHatRows <- function(xObs, xEval, span, degree) {
+    nObs <- length(xObs)
+    distMat <- abs(outer(xEval, xObs, "-"))
+    q <- min(nObs, max(1L, floor(nObs * span + 1e-5)))
+    radius <- apply(distMat, 1L, function(d) sort(d)[q])
+    if (span > 1) {
+        radius <- radius * sqrt(span)
+    }
+    rel <- distMat / radius
+    wMat <- ifelse(rel < 1, (1 - rel^3)^3, 0)
+    uMat <- outer(xEval, xObs, function(a, b) b - a) / radius
+    moment <- function(k) rowSums(wMat * uMat^k)
+    if (degree == 0L) {
+        return(wMat / moment(0L))
+    }
+    m0 <- moment(0L)
+    m1 <- moment(1L)
+    m2 <- moment(2L)
+    if (degree == 1L) {
+        return(wMat * (m2 - m1 * uMat) / (m0 * m2 - m1^2))
+    }
+    m3 <- moment(3L)
+    m4 <- moment(4L)
+    c0 <- m2 * m4 - m3^2
+    c1 <- m2 * m3 - m1 * m4
+    c2 <- m1 * m3 - m2^2
+    wMat * (c0 + c1 * uMat + c2 * uMat^2) / (m0 * c0 + m1 * c1 + m2 * c2)
+}
+
+## Largest noise gain of the LOESS curve over `xEval`: the variance of the
+## fitted value in units of the variance of one QC measurement. `Inf` when
+## the local fit is not determined at some position.
+.loessNoiseGain <- function(xObs, xEval, span, degree) {
+    gain <- rowSums(.loessHatRows(xObs, xEval, span, degree)^2)
+    if (any(!is.finite(gain))) Inf else max(gain)
+}
+
+## Spans above `span` to try when the noise gain is too large: the next
+## neighborhood sizes up to all QCs, then spans above 1, at which every QC
+## keeps a positive weight and the fit approaches the straight line through
+## all QCs.
+.loessWiderSpans <- function(nObs, span) {
+    steps <- c(
+        seq_len(nObs) / nObs, (nObs + 1) / nObs,
+        1.5, 2, 3, 4, 6, 9, 16, 36, 100
+    )
+    steps[steps > span * (1 + 1e-9)]
+}
+
 ## Degree and span to use for one set of observed QC positions: the requested
 ## degree where the QCs support it, otherwise degree 1, otherwise none (`NA`).
-.planLoessFit <- function(xObs, xEval, span, degree) {
+## `noiseGain` is the largest noise gain of the chosen fit over `xEval`, and
+## `supportAdjusted` says whether the degree was lowered or the span widened
+## to bring it to `maxNoiseGain` or below; `degreeByQC` and `spanByQC` are
+## the settings the number and positions of the QCs allowed before that.
+.planLoessFit <- function(xObs, xEval, span, degree, maxNoiseGain = 1) {
     nObs <- length(xObs)
-    noTrend <- list(degree = NA_integer_, span = NA_real_)
+    noTrend <- list(
+        degree = NA_integer_, span = NA_real_, noiseGain = NA_real_,
+        supportAdjusted = FALSE, degreeByQC = NA_integer_, spanByQC = NA_real_
+    )
     if (nObs < .loessMinObs) {
         return(noTrend)
     }
@@ -249,14 +332,61 @@ NULL
     } else {
         as.integer(degree)
     }
+    bound <- maxNoiseGain * (1 + 1e-8)
+    first <- NULL
+    last <- NULL
     for (deg in unique(c(degStart, min(1L, degStart)))) {
         spanStart <- max(as.double(span), min(1.0, (deg + 2) / nObs))
-        spanSafe <- .loessSafeSpan(xObs, xEval, spanStart, deg + 1L)
-        if (!is.na(spanSafe)) {
-            return(list(degree = deg, span = spanSafe))
+        cand <- .loessCandidate(xObs, xEval, spanStart, deg, !is.null(first))
+        if (is.null(cand)) {
+            next
+        }
+        last <- cand
+        if (is.null(first)) {
+            first <- last
+        }
+        if (last$noiseGain <= bound) {
+            break
         }
     }
-    noTrend
+    if (is.null(last)) {
+        return(noTrend)
+    }
+    if (last$noiseGain > bound) {
+        last <- .loessWidenToBound(xObs, xEval, last, bound)
+    }
+    c(last, list(degreeByQC = first$degree, spanByQC = first$span))
+}
+
+## One candidate fit at `degree`, from the starting span `span`: the span that
+## keeps enough QCs with a positive weight and the noise gain it gives, or
+## `NULL` where no such span exists.
+.loessCandidate <- function(xObs, xEval, span, degree, adjusted) {
+    spanSafe <- .loessSafeSpan(xObs, xEval, span, degree + 1L)
+    if (is.na(spanSafe)) {
+        return(NULL)
+    }
+    list(
+        degree = degree, span = spanSafe,
+        noiseGain = .loessNoiseGain(xObs, xEval, spanSafe, degree),
+        supportAdjusted = adjusted
+    )
+}
+
+## Widens the span of `plan` step by step (`.loessWiderSpans()`) until the
+## noise gain is at `bound` or below; the widest candidate if none reaches it.
+.loessWidenToBound <- function(xObs, xEval, plan, bound) {
+    for (wider in .loessWiderSpans(length(xObs), plan$span)) {
+        cand <- .loessCandidate(xObs, xEval, wider, plan$degree, TRUE)
+        if (is.null(cand)) {
+            next
+        }
+        plan <- cand
+        if (plan$noiseGain <= bound) {
+            break
+        }
+    }
+    plan
 }
 
 ## Fitted LOESS curve at `xNew`, or `NULL` when `stats::loess()` fails or
@@ -288,20 +418,24 @@ NULL
 ## the local polynomial degree and span used (`NA` when no trend is
 ## removed).
 .fitSingleLoessRow <- function(
-    yRow, ordFit, ordPred, span, degree, plan = NULL
+    yRow, ordFit, ordPred, span, degree, plan = NULL, maxNoiseGain = 1
 ) {
     obs <- is.finite(yRow)
     xObs <- ordFit[obs]
     yObs <- yRow[obs]
     noTrend <- list(
-        dev = rep(0, length(ordPred)), degree = NA_integer_, span = NA_real_
+        dev = rep(0, length(ordPred)), degree = NA_integer_, span = NA_real_,
+        noiseGain = NA_real_, supportAdjusted = FALSE,
+        degreeByQC = NA_integer_, spanByQC = NA_real_
     )
     if (sum(obs) < .loessMinObs) {
         return(noTrend)
     }
     clamped <- pmin(pmax(ordPred, min(xObs)), max(xObs))
     if (is.null(plan)) {
-        plan <- .planLoessFit(xObs, unique(c(xObs, clamped)), span, degree)
+        plan <- .planLoessFit(
+            xObs, unique(c(xObs, clamped)), span, degree, maxNoiseGain
+        )
     }
     if (is.na(plan$degree)) {
         return(noTrend)
@@ -312,18 +446,26 @@ NULL
     }
     list(
         dev = pred - stats::median(yObs), degree = plan$degree,
-        span = plan$span
+        span = plan$span, noiseGain = plan$noiseGain,
+        supportAdjusted = plan$supportAdjusted,
+        degreeByQC = plan$degreeByQC, spanByQC = plan$spanByQC
     )
 }
 
 ## LOESS drift of every feature in one batch. Features with the same pattern
 ## of observed QC values share one degree-and-span plan.
-.fitLoessOneBatch <- function(logB, isFit, ordB, span, degree) {
+.fitLoessOneBatch <- function(
+    logB, isFit, ordB, span, degree, maxNoiseGain = 1
+) {
     ordFit <- ordB[isFit]
     plans <- new.env(parent = emptyenv())
     devMat <- matrix(0, nrow = nrow(logB), ncol = ncol(logB))
     degUsed <- rep(NA_integer_, nrow(logB))
     spanUsed <- rep(NA_real_, nrow(logB))
+    gainUsed <- rep(NA_real_, nrow(logB))
+    adjusted <- rep(FALSE, nrow(logB))
+    degByQC <- rep(NA_integer_, nrow(logB))
+    spanByQC <- rep(NA_real_, nrow(logB))
     for (i in seq_len(nrow(logB))) {
         yRow <- logB[i, isFit]
         obs <- is.finite(yRow)
@@ -332,27 +474,39 @@ NULL
             xObs <- ordFit[obs]
             clamped <- pmin(pmax(ordB, min(xObs)), max(xObs))
             plans[[key]] <- .planLoessFit(
-                xObs, unique(c(xObs, clamped)), span, degree
+                xObs, unique(c(xObs, clamped)), span, degree, maxNoiseGain
             )
         }
         res <- .fitSingleLoessRow(
-            yRow, ordFit, ordB, span, degree, plan = plans[[key]]
+            yRow, ordFit, ordB, span, degree, plan = plans[[key]],
+            maxNoiseGain = maxNoiseGain
         )
         devMat[i, ] <- res$dev
         degUsed[i] <- res$degree
         spanUsed[i] <- res$span
+        gainUsed[i] <- res$noiseGain
+        adjusted[i] <- res$supportAdjusted
+        degByQC[i] <- res$degreeByQC
+        spanByQC[i] <- res$spanByQC
     }
-    list(dev = devMat, degree = degUsed, span = spanUsed)
+    list(
+        dev = devMat, degree = degUsed, span = spanUsed,
+        noiseGain = gainUsed, supportAdjusted = adjusted,
+        degreeByQC = degByQC, spanByQC = spanByQC
+    )
 }
 
 ## One classed warning for every fit that could not use the requested
 ## settings: a lower degree, no trend removed, or a span widened so that
 ## every corrected position keeps enough QCs with a positive weight
-## (`.loessSafeSpan()`; `nWidened` fits, widest span `maxSpan`).
+## (`.loessSafeSpan()`; `nWidened` fits, widest span `maxSpan`). `nSupport`
+## fits used a lower degree or a wider span than that, to keep the noise
+## gain at `maxNoiseGain`.
 .warnLoessFallbacks <- function(
-    nFits, nLower, nNone, degree, nWidened = 0L, span = NA, maxSpan = NA
+    nFits, nLower, nNone, degree, nWidened = 0L, span = NA, maxSpan = NA,
+    nSupport = 0L, maxNoiseGain = 1, gap = NULL
 ) {
-    if (nLower + nNone + nWidened == 0L) {
+    if (nLower + nNone + nWidened + nSupport == 0L) {
         return(invisible(NULL))
     }
     degreeLines <- if (nLower + nNone > 0L) {
@@ -373,15 +527,84 @@ NULL
                 "batch for degree 2, or request {.code degree = 1}."
             )
         )
-    } else {
+    } else if (nWidened > 0L) {
         paste(
             "LOESS drift correction could not use the requested span",
             "({span}) for {nWidened} of {nFits} feature-batch fits."
         )
+    } else {
+        paste(
+            "LOESS drift correction did not use the requested degree",
+            "({degree}) and span ({span}) for {nSupport} of {nFits}",
+            "feature-batch fits."
+        )
     }
     .mastroWarn(
-        c(degreeLines, .loessWidenedBullets(nWidened, nFits, span, maxSpan)),
+        c(
+            degreeLines,
+            .loessWidenedBullets(nWidened, nFits, span, maxSpan),
+            .loessSupportBullets(nSupport, nFits, maxNoiseGain, gap)
+        ),
         class = "mastro_warning_requirement"
+    )
+}
+
+## Longest run of injections of one batch without a fitting QC: how many
+## there are, and the injection order of the first and the last of them.
+.longestQCGap <- function(isFit, ord, batch) {
+    byOrder <- order(ord)
+    runs <- rle(isFit[byOrder])
+    if (all(runs$values)) {
+        return(NULL)
+    }
+    longest <- which.max(ifelse(runs$values, 0L, runs$lengths))
+    last <- cumsum(runs$lengths)[longest]
+    n <- runs$lengths[longest]
+    ends <- ord[byOrder][c(last - n + 1L, last)]
+    list(n = n, from = ends[1L], to = ends[2L], batch = batch)
+}
+
+.longerQCGap <- function(a, b) {
+    if (is.null(b) || (!is.null(a) && a$n >= b$n)) a else b
+}
+
+.loessGapBullet <- function(gap) {
+    if (is.null(gap)) {
+        return(character())
+    }
+    c("i" = .cliLiteral(sprintf(
+        paste(
+            "Longest stretch without a pooled QC in these batches: %d",
+            "injection(s) in batch \"%s\" (injection order %s to %s)."
+        ),
+        gap$n, gap$batch, format(gap$from), format(gap$to)
+    )))
+}
+
+.loessSupportBullets <- function(nSupport, nFits, maxNoiseGain, gap = NULL) {
+    if (nSupport == 0L) {
+        return(character())
+    }
+    c(
+        "!" = sprintf(
+            paste(
+                "%d of %d fits used a lower degree or a wider span to keep",
+                "the noise gain at %s or below: at the requested settings",
+                "the curve at some injections would rest on too few pooled",
+                "QCs near them (at worst on QCs that all lie on one side of",
+                "a sample) and would amplify the noise of the QC",
+                "measurements; `learned$noiseGainUsed` and",
+                "`learned$spanUsed` record the ranges used."
+            ),
+            nSupport, nFits, format(maxNoiseGain)
+        ),
+        .loessGapBullet(gap),
+        "i" = paste(
+            "More pooled QCs per batch, injected at regular intervals",
+            "through the run, keep the requested fit. With few observed QCs",
+            "in a batch, or a long stretch without one, the correction",
+            "approaches a straight line through the QCs of the batch."
+        )
     )
 }
 
@@ -427,8 +650,10 @@ NULL
 }
 
 .fitBatchLoessLog <- function(
-    logVals, fitOn, injectionOrder, batchVec, span = 0.75, degree = 2L
+    logVals, fitOn, injectionOrder, batchVec, span = 0.75, degree = 2L,
+    maxNoiseGain = 1
 ) {
+    .checkLoessNoiseGain(maxNoiseGain)
     chk <- .checkBatchFitCounts(
         "loess", fitOn, batchVec, .driftMinFitPerBatch[["loess"]]
     )
@@ -436,6 +661,11 @@ NULL
     nClamped <- 0L
     degUsed <- integer()
     spanUsed <- numeric()
+    gainUsed <- numeric()
+    adjusted <- logical()
+    degByQC <- integer()
+    spanByQC <- numeric()
+    gap <- NULL
     for (b in chk$usable) {
         bCols <- which(batchVec == b)
         isFit <- bCols %in% fitOn
@@ -443,30 +673,69 @@ NULL
         outside <- ordB < min(ordB[isFit]) | ordB > max(ordB[isFit])
         nClamped <- nClamped + sum(outside)
         resB <- .fitLoessOneBatch(
-            logVals[, bCols, drop = FALSE], isFit, ordB, span, degree
+            logVals[, bCols, drop = FALSE], isFit, ordB, span, degree,
+            maxNoiseGain = maxNoiseGain
         )
         out[, bCols] <- logVals[, bCols, drop = FALSE] - resB$dev
         degUsed <- c(degUsed, resB$degree)
         spanUsed <- c(spanUsed, resB$span)
+        gainUsed <- c(gainUsed, resB$noiseGain)
+        adjusted <- c(adjusted, resB$supportAdjusted)
+        degByQC <- c(degByQC, resB$degreeByQC)
+        spanByQC <- c(spanByQC, resB$spanByQC)
+        if (any(resB$supportAdjusted)) {
+            gap <- .longerQCGap(gap, .longestQCGap(isFit, ordB, b))
+        }
     }
     .loessResult(
-        out, span, degree, degUsed, spanUsed, nClamped, chk$uncorrected
+        out, span, degree, degUsed, spanUsed, nClamped, chk$uncorrected,
+        support = list(
+            gain = gainUsed, adjusted = adjusted, degreeByQC = degByQC,
+            spanByQC = spanByQC, maxNoiseGain = maxNoiseGain, gap = gap
+        )
     )
+}
+
+.checkLoessNoiseGain <- function(maxNoiseGain) {
+    ok <- is.numeric(maxNoiseGain) && length(maxNoiseGain) == 1L &&
+        !is.na(maxNoiseGain) && maxNoiseGain >= 1
+    if (!ok) {
+        .mastroAbort(c(
+            "{.arg maxNoiseGain} must be one number of at least 1.",
+            "i" = paste(
+                "The default 1 keeps the LOESS curve nowhere noisier than",
+                "a single pooled-QC measurement; {.code Inf} switches the",
+                "safeguard off."
+            )
+        ))
+    }
+    invisible(NULL)
 }
 
 ## Warns once about clamped injections and about fits that could not use the
 ## requested settings, and records the requested span and degree next to
 ## the ranges used over the fits (`spanUsed`, `degreeUsed`).
 .loessResult <- function(
-    out, span, degree, degUsed, spanUsed, nClamped, uncorrected
+    out, span, degree, degUsed, spanUsed, nClamped, uncorrected,
+    support = list(
+        gain = rep(NA_real_, length(degUsed)),
+        adjusted = rep(FALSE, length(degUsed)), degreeByQC = degUsed,
+        spanByQC = spanUsed, maxNoiseGain = Inf
+    )
 ) {
+    wider <- function(v) sum(v > span * (1 + 1e-9), na.rm = TRUE)
+    lower <- function(v) sum(v < as.integer(degree), na.rm = TRUE)
     nNone <- sum(is.na(degUsed))
-    nLower <- sum(degUsed < as.integer(degree), na.rm = TRUE)
-    nWidened <- sum(spanUsed > span * (1 + 1e-9), na.rm = TRUE)
+    nSupport <- sum(support$adjusted)
     .warnLoessClamped(nClamped)
+    ## The first bullets count what the number and positions of the QCs
+    ## required; the last counts the fits changed to bound the noise gain.
     .warnLoessFallbacks(
-        length(degUsed), nLower, nNone, as.integer(degree), nWidened, span,
-        max(c(span, spanUsed), na.rm = TRUE)
+        length(degUsed), lower(support$degreeByQC), nNone,
+        as.integer(degree), wider(support$spanByQC), span,
+        max(c(span, support$spanByQC), na.rm = TRUE),
+        nSupport = nSupport, maxNoiseGain = support$maxNoiseGain,
+        gap = support$gap
     )
     list(
         values = out,
@@ -474,8 +743,11 @@ NULL
             span = span, degree = degree,
             spanUsed = .usedRange(spanUsed),
             degreeUsed = .usedRange(as.integer(degUsed)),
+            maxNoiseGain = support$maxNoiseGain,
+            noiseGainUsed = .usedRange(support$gain),
             nClamped = nClamped, nFits = length(degUsed),
-            nLowerDegree = nLower, nNoTrend = nNone, nWidenedSpan = nWidened,
+            nLowerDegree = lower(degUsed), nNoTrend = nNone,
+            nWidenedSpan = wider(spanUsed), nSupportAdjusted = nSupport,
             uncorrectedBatches = uncorrected
         )
     )
@@ -486,6 +758,7 @@ NULL
     fitOn = seq_len(ncol(values)),
     span = 0.75,
     degree = 2L,
+    maxNoiseGain = 1,
     injectionOrder = NULL,
     batchVec = NULL
 ) {
@@ -494,7 +767,7 @@ NULL
     }
     res <- .fitBatchLoessLog(
         log2(values), fitOn, injectionOrder, batchVec,
-        span = span, degree = degree
+        span = span, degree = degree, maxNoiseGain = maxNoiseGain
     )
     list(values = 2^res$values, learned = res$learned)
 }
@@ -504,6 +777,7 @@ NULL
     fitOn = seq_len(ncol(values)),
     span = 0.75,
     degree = 2L,
+    maxNoiseGain = 1,
     injectionOrder = NULL,
     batchVec = NULL
 ) {
@@ -512,7 +786,7 @@ NULL
     }
     .fitBatchLoessLog(
         values, fitOn, injectionOrder, batchVec,
-        span = span, degree = degree
+        span = span, degree = degree, maxNoiseGain = maxNoiseGain
     )
 }
 
@@ -557,9 +831,9 @@ NULL
 .predictTGAMCurve <- function(fit, xObs, clamped) {
     predOne <- function(xNew) {
         tryCatch(
-            suppressWarnings(as.numeric(
+            as.numeric(
                 stats::predict(fit, newdata = data.frame(xObs = xNew))
-            )),
+            ),
             error = function(e) NULL
         )
     }
@@ -1435,6 +1709,7 @@ NULL
     )
     ids <- .writeStatTargetInput(values, isFit, runOrder, tmpDir)
     setwd(tmpDir)
+    ## statTarget has no switch for its progress messages.
     .callBackend("statTarget", "qcRFSC", withCallingHandlers(
         utils::capture.output(suppressMessages(statTarget::shiftCor(
             samPeno = "pheno.csv", samFile = "profile.csv",
@@ -1570,6 +1845,8 @@ NULL
 ## across runs (TIGERr's own wrapper spawns an unseeded PSOCK cluster).
 .tigerMetaCols <- c("sampleID", "sampleType", "injectionOrder", "batchID")
 
+## TIGERr has no switch for the progress messages of the two functions called
+## below.
 .tigerSelectVariables <- function(trainNum) {
     .callBackend("TIGERr", "tiger", suppressMessages(
         TIGERr::select_variable(
@@ -1612,8 +1889,10 @@ NULL
             x = x, y = y, mtry = mtry, nodesize = nodesize
         ),
         warning = function(w) {
-            if (grepl("five or fewer unique values", conditionMessage(w),
-                      fixed = TRUE)) {
+            if (grepl(
+                "five or fewer unique values", conditionMessage(w),
+                fixed = TRUE
+            )) {
                 invokeRestart("muffleWarning")
             }
         }
@@ -1779,7 +2058,8 @@ NULL
 #' @param method Character string naming a registered drift-correction method
 #'     (required; call `listMethods("drift")` to inspect all 9 options).
 #' @param ... Method-specific parameters checked against the chosen method's
-#'     definition. Examples include `span`, `degree`, `k`, and `minFit`.
+#'     definition. Examples include `span`, `degree`, `maxNoiseGain`, `k`,
+#'     and `minFit`.
 #'     Other methods accept `spar`, `minQC`, `clusters`, or `ntree`.
 #' @param group Optional character string naming a grouping column in
 #'     `colData(x)` checked whenever the resolved fitting samples include
@@ -1846,9 +2126,27 @@ NULL
 #' `"loess"` fits a local quadratic (`degree = 2`) only where a batch holds
 #' at least 6 QC values, a local line with 3 to 5, and removes no trend for a
 #' feature with fewer than 3. It widens `span` where too few QCs would keep a
-#' positive weight. Every fallback is counted in one warning, and the log
-#' records the span and degree used (`learned$spanUsed`, `learned$degreeUsed`,
-#' as ranges over the fits) next to the requested ones.
+#' positive weight. It also bounds the noise gain of the curve: the fitted
+#' value at an injection is a weighted sum of the QC values, and the sum of the
+#' squared weights is the variance of the fit in units of the variance of one
+#' QC measurement. This gain exceeds 1 where the local polynomial rests on
+#' barely more QCs than it has coefficients, and it grows far above 1 where
+#' the QCs with a positive weight all lie on one side of a sample (several
+#' QCs at the start of a run and the next one much later), because the
+#' polynomial is then extended to that sample. `"loess"` keeps it at or below
+#' `maxNoiseGain` (default `1`: the curve is nowhere noisier than a single QC
+#' measurement; at least 1) at every corrected injection, first by using a
+#' local line and then by widening the span, which moves the fit toward a
+#' straight line through the QCs of the batch. In batches with about 6 to 8
+#' QCs this can replace the local quadratic by a local line although the QCs
+#' are regularly spaced; `maxNoiseGain = Inf` switches the bound off. Every
+#' fallback is counted in one warning, and the log records the span, degree
+#' and noise gain used (`learned$spanUsed`, `learned$degreeUsed`,
+#' `learned$noiseGainUsed`, as ranges over the fits) next to the requested
+#' ones. No other method has such a bound: `"linear"` extends its line beyond
+#' the outermost fitting samples, and `"qcRSC"`, `"notameSpline"` and
+#' `"clusterDrift"` fit their splines as the wrapped packages define them. They
+#' rely on pooled QCs that are spread over the whole batch.
 #' `"tGAM"` fits `mgcv::gam(..., family = mgcv::scat(), method = "REML")`
 #' with thin-plate basis dimension `k` (default `10L`). Per feature-batch, the
 #' basis dimension is capped at `min(k, max(3L, nUniq - 2L))`, where `nUniq`
@@ -1878,6 +2176,12 @@ NULL
 #' (`colData(x)$sampleType == "pooledQC"` or `qcSamples`). Exceptions are
 #' `"none"` and `"linear"` with explicit `fitOn = "study"` on a non-confounded
 #' run order.
+#'
+#' The run order holds the position of each sample in the run (1, 2, 3, and so
+#' on). Numbers that start with year, month and day, such as `20250301080000`
+#' or `250301001`, jump at midnight and do not say how far apart two injections
+#' are. Where they jump within a batch, every method except `"none"` stops, and
+#' the message says how to give positions.
 #'
 #' @return `x` (`MastroExperiment`) with one new assay layer `name`,
 #'     synchronized internal standards, and one provenance record.
@@ -2110,6 +2414,7 @@ correctDrift <- function(
         m[, !obsMask[i, ]] <- NA_real_
         m
     }))
+    ## The step's own fit on the same samples shows these warnings.
     bigRes <- tryCatch(
         suppressWarnings(.fitBatchLinearLog(
             bigMat, fitOnIdx, ordVec, batchVec, minFit = minFitInt
@@ -2179,6 +2484,7 @@ correctDrift <- function(
     ordVec <- as.numeric(cd$injectionOrder[actIdx])
     batchVec <- .activeBatches(x, batch)
     minFitInt <- if (is.null(minFit)) 3L else as.integer(minFit)
+    ## The step's own fit on the same samples shows these warnings.
     res <- tryCatch(
         suppressWarnings(.fitBatchLinearLog(
             gMat, fitOnIdx, ordVec, batchVec, minFit = minFitInt

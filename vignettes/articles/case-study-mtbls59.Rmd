@@ -16,7 +16,7 @@ In real untargeted metabolomics cohorts, true biological positives are unknown,
 making it hard to verify whether preprocessing choices or multiverse consensus
 filters (Steegen et al., 2016) narrow the call list without losing known spiked
 compounds.
-MTBLS59 (Franceschi et al., 2012; doi:10.1002/cem.1420) solves this problem
+MTBLS59 (Franceschi et al., 2012; [doi:10.1002/cem.1420](https://doi.org/10.1002/cem.1420)) solves this problem
 experimentally. It contains 40 apple-extract LC-MS injections (1,632
 positive-mode features) in four groups of 10: control extracts, and three
 groups spiked with nine authentic chemical standards in three different
@@ -248,7 +248,8 @@ if (hasData) {
     cat(sprintf(
         paste0(
             "On these data, consensus makes %d calls (%d matching a spiked ",
-            "standard, %d outside the direct-match list; `K_eff = %.2f`). ",
+            "standard, %d outside the direct-match list; median rank ",
+            "correlation between pipelines %.2f). ",
             "Because the six evaluated pipelines rank the features almost ",
             "identically here, consensus closely matches the individual PQN ",
             "and MDFC pipelines, and roughly half of the 22 direct matches ",
@@ -260,7 +261,7 @@ if (hasData) {
         consRow$calls,
         consRow$matchedStandards,
         consRow$outsideDirectMatch,
-        rob3$kEffective
+        stats::median(rob3$rankCorMatrix[upper.tri(rob3$rankCorMatrix)])
     ))
 }
 ```

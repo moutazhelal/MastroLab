@@ -5,7 +5,7 @@ NULL
 ## sample-size-aware perplexity clamping and local RNG seeding.
 
 ## Says so when the default perplexity had to be lowered below the usual 30.
-.informLoweredPerplexity <- function(perpUse, nSamp, maxValid, verbose) {
+.informLoweredPerplexity <- function(perpUse, nSamp, shownMax, verbose) {
     if (perpUse >= 30) {
         return(invisible(NULL))
     }
@@ -13,9 +13,9 @@ NULL
         sprintf(
             paste(
                 "t-SNE `perplexity` set to %g, not the usual 30:",
-                "%d active samples allow less than (n - 1) / 3 = %.2f."
+                "%d active samples allow at most %.2f."
             ),
-            perpUse, nSamp, maxValid
+            perpUse, nSamp, shownMax
         ),
         verbose = verbose
     )
@@ -25,7 +25,7 @@ NULL
 ## `3 * perplexity <= n - 1`). With `perplexity = NULL` the usual 30 is used
 ## when the cohort allows it (n >= 93) and otherwise lowered to
 ## `max(2, floor((n - 1) / 3 - 0.5))`, with a message. An explicit perplexity is
-## never changed: it must be below `(n - 1) / 3` or the call is refused. At
+## never changed: it must be at most `(n - 1) / 3` or the call is refused. At
 ## least 7 samples are required.
 .resolveTsnePerplexity <- function(perplexity, nSamp, verbose = TRUE) {
     if (nSamp < 7L) {
@@ -41,9 +41,11 @@ NULL
         )
     }
     maxValid <- (nSamp - 1) / 3
+    ## Rounded down, so that the limit a message names is accepted.
+    shownMax <- floor(100 * maxValid) / 100
     if (is.null(perplexity)) {
         perpUse <- min(30, max(2, floor(maxValid - 0.5)))
-        .informLoweredPerplexity(perpUse, nSamp, maxValid, verbose)
+        .informLoweredPerplexity(perpUse, nSamp, shownMax, verbose)
         return(perpUse)
     }
     badPerp <- !is.numeric(perplexity) ||
@@ -53,14 +55,14 @@ NULL
     if (badPerp) {
         .mastroAbort("`perplexity` must be a positive number or `NULL`.")
     }
-    if (perplexity >= maxValid) {
+    if (perplexity > maxValid) {
         .mastroAbort(c(
             sprintf(
                 paste(
-                    "`perplexity = %.2g` is too large for %d samples",
-                    "(must be < %.2f)."
+                    "`perplexity = %g` is too large for %d samples",
+                    "(must be <= %.2f)."
                 ),
-                perplexity, nSamp, maxValid
+                perplexity, nSamp, shownMax
             ),
             "i" = "Pass `perplexity = NULL` to adapt automatically to `n`."
         ))
@@ -118,7 +120,7 @@ NULL
 #'   `n >= 93` and a smaller value otherwise (for example 4 for `n = 15`, or 2
 #'   for `n` from 7 to 11). A message says so whenever the value is below 30,
 #'   and the value used is stored with the embedding and in provenance.
-#' - An explicit `perplexity` is never changed: it must be below
+#' - An explicit `perplexity` is never changed: it must be at most
 #'   `(n - 1) / 3`, otherwise the call stops with the limit.
 #' - Fewer than 7 active samples are refused.
 #'

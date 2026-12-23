@@ -313,13 +313,15 @@ test_that("the floor is reported only where it is above 1 / (nPerm + 1)", {
     expect_no_match(printed(val19), "exact test", fixed = TRUE)
 })
 
-test_that("no permutation limit for many specimens or one row per block", {
+test_that("permutation limit clears for many specimens and holds at 1 row", {
     skipIfFastTests()
     skip_if_not_installed("ropls")
     big <- results(fitFew(s12Data(), 49L), "PLSDA_validation")
     expect_null(big$permutationLimit)
     one <- results(fitFew(fewSpecimens(1L), 49L), "PLSDA_validation")
-    expect_null(one$permutationLimit)
+    expect_identical(one$permutationLimit$nDistinctPermutations, 20)
+    expect_identical(one$permutationLimit$nEquivalent, 2)
+    expect_equal(one$permutationLimit$minAttainableP, 2 / 20)
 })
 
 ## The analytic (CV-ANOVA) p-value is not reported for a nested design in

@@ -186,9 +186,9 @@ ggplot() +
      and signal drift, positive and negative modes must not share one combined
      dilution factor or drift curve. MastroLab tracks `rowData(x)$ionMode`,
      computes per-mode factors separately (all drift and batch corrections,
-     every normalization except `"measuredFactor"` and `"eigenMS"`, and the
-     `"log"`, `"glog"`, `"vsn"`, `"clr"`, and `"alr"` transformations), and
-     merges separate mode tables with `combineIonModes()`.
+     every normalization except `"measuredFactor"`, and the `"log"`, `"glog"`,
+     `"vsn"`, `"clr"`, and `"alr"` transformations), and merges separate mode
+     tables with `combineIonModes()`.
 2. GC-MS (Gas Chromatography–Mass Spectrometry) suits volatile compounds and
    derivatized central-carbon metabolites (sugars, amino acids, TCA-cycle
    acids). Electron ionization produces reproducible fragmentation spectra
@@ -294,7 +294,7 @@ ggplot(cd, aes(x = injectionOrder, y = 1, fill = roleLabel)) +
 |---|---|---|---|
 | `"study"` | Your biological samples (patients, mice, plants, cell dishes) | The biological measurements you want to compare | Required: this is your experiment |
 | `"pooledQC"` | Equal small aliquots pooled from study samples, injected repeatedly (ideally every 5–10 injections, plus first and last in every batch) | Because every pooled QC is chemically identical, any variation across pooled QCs is technical error, letting you measure QC RSD, D-ratio, and fit drift/batch curves | You lose QC-based filtering and QC drift curves, while PQN/MDFC normalization, `log`/`glog`, `covariates = "batch"`, `testContrast()`, and `assessRobustness()` still work (see [Two groups, no pooled QCs](two-groups-without-qcs.html)) |
-| `"processBlank"` / `"solventBlank"` | Extraction tube run without biological sample (`processBlank`), or pure solvent (`solventBlank`) | Exposes background plasticizers, extraction contaminants, and column carryover (`maxBlankRatio` in `qcMetrics()`). MastroLab excludes blanks from default normalization (`reference = "all"`) | Blanks cannot be checked; rely on study detection and QC precision |
+| `"processBlank"` / `"solventBlank"` | Extraction tube run without biological sample (`processBlank`), or pure solvent (`solventBlank`) | Exposes background plasticizers, extraction contaminants, and column carryover (`maxBlankRatio` in `qcMetrics()`). MastroLab leaves blanks out of the default reference for normalization (`reference = "all"`) | Blanks cannot be checked; rely on study detection and QC precision |
 | `"dilutionQC"` | Serial dilutions of the pooled QC (e.g., `dilutionFactor = 1, 0.5, 0.25, 0.125`) | Verifies that a feature's measured peak area scales linearly with true concentration (catching saturated peaks and background artifacts) | Dilution linearity rule is skipped |
 | `"reference"` | Standard reference material (e.g., NIST SRM 1950 plasma) | Anchors cross-laboratory and cross-cohort comparisons | Optional |
 | Internal standards (`altExp`) | Known concentrations of isotope-labeled compounds spiked into every sample before extraction or injection | Tracks extraction recovery, ionization suppression, and run stability; stored in `altExp(x, "internal_standards")` so standards do not enter analyte statistics | Optional; IS-based normalizers (`bmis`, `nomis`, `lipidClassIS`) stay unavailable while reference-based methods (`pqn`, `mdfc`) run normally |

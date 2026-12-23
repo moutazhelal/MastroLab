@@ -542,3 +542,45 @@ test_that("correctBatch default equals fitOn = all pooled QCs", {
         expect_equal(runVerb(), runVerb(fitOn = qcNames), info = m)
     }
 })
+
+test_that("a batch method on a single batch names the way forward", {
+    ex <- exampleData()
+    one <- ex[, ex$batch == unique(ex$batch)[1L]]
+    flat <- function(e) gsub("[[:space:]]+", " ", conditionMessage(e))
+
+    err <- expect_error(
+        correctBatch(one, method = "batchRatio", verbose = FALSE),
+        class = "mastro_error_requirement"
+    )
+    expect_match(flat(err), "at least 2 batches", fixed = TRUE)
+    expect_match(
+        flat(err),
+        "leave this step out and continue from layer \"raw\"",
+        fixed = TRUE
+    )
+
+    ## The route the message names runs: no batch step, feature metrics on
+    ## the drift-corrected values.
+    one <- correctDrift(one, method = "none", verbose = FALSE)
+    one <- qcMetrics(one, from = "driftCorrected", verbose = FALSE)
+    expect_true("qcRSD" %in% colnames(SummarizedExperiment::rowData(one)))
+
+    ## The hint belongs to the single-batch case only: a refusal on two
+    ## batches does not carry it.
+    err2 <- expect_error(
+        correctBatch(ex, method = "combat", verbose = FALSE),
+        class = "mastro_error_order"
+    )
+    expect_no_match(flat(err2), "single batch", fixed = TRUE)
+
+    ## Without a batch column the study may hold several batches, so the
+    ## message does not advise leaving the step out.
+    noCol <- ex
+    SummarizedExperiment::colData(noCol)$batch <- NULL
+    err3 <- expect_error(
+        correctBatch(noCol, method = "batchRatio", verbose = FALSE),
+        class = "mastro_error_requirement"
+    )
+    expect_match(flat(err3), "at least 2 batches", fixed = TRUE)
+    expect_no_match(flat(err3), "single batch", fixed = TRUE)
+})

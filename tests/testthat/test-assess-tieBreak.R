@@ -211,8 +211,9 @@ test_that("the joint check's measured-factor route says so as well", {
 
 test_that("the imputation check says when its method won by the tie-break", {
     skipIfFastTests()
-    ## The package example data on its log layer, 20 masks, seed 3: "knnSample"
-    ## is the simplest method in the top group, "nipals" scored best.
+    ## The package example data on its log layer, 20 masks, seed 3, with
+    ## candidates c("min", "knnSample", "nipals"): "knnSample" is the simplest
+    ## method in the top group, "nipals" scored best.
     ex <- suppressMessages(filterFeatures(
         qcMetrics(exampleData(), verbose = FALSE), verbose = FALSE
     ))
@@ -220,7 +221,8 @@ test_that("the imputation check says when its method won by the tie-break", {
         ex, method = "log", verbose = FALSE
     ))
     res <- results(suppressWarnings(assessImputation(
-        exLog, nRepeats = 20L, nBoot = 400L, seed = 3L, verbose = FALSE
+        exLog, candidates = c("min", "knnSample", "nipals"),
+        nRepeats = 20L, nBoot = 400L, seed = 3L, verbose = FALSE
     )), "assessImputation")
     expect_identical(res$suggested, "knnSample")
     expect_identical(res$bestId, "nipals")

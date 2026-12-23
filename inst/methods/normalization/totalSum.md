@@ -10,12 +10,12 @@ Use only as a constant-sum baseline on linear data; rarely optimal because a few
 
 ## How it works
 
-Constant-sum normalization (Craig et al. 2006): computes `s_j = sum_i(X_ij)` on linear intensities over the features observed in every sample (after any `featureSubset`), `f_j = s_j / median(s_fitOn)`, and `X'_ij = X_ij / f_j`. The number of features summed is recorded in the provenance; the run stops when no feature is complete.
+Constant-sum normalization (Craig et al. 2006): computes `s_j = sum_i(X_ij)` on linear intensities over the features observed in every active non-blank, non-dilution sample (after any `featureSubset`), `f_j = s_j / median(s_fitOn)`, and `X'_ij = X_ij / f_j`. The number of features summed is recorded in the provenance; the run stops when no feature is complete.
 
 ## Assumptions
 
 - **Core assumption:** Total ion signal is constant across samples (baseline).
-- **Missing values:** only features observed in every sample enter the sum, and the run stops (`mastro_error_requirement`) when there is none. Filter sparse features or samples first, or name complete features with `featureSubset`.
+- **Missing values:** only features observed in every active non-blank, non-dilution sample enter the sum, and the run stops (`mastro_error_requirement`) when there is none. Filter sparse features or samples first, or name complete features with `featureSubset`.
 - **Biological group labels:** label-free by default (`usesLabels = FALSE`).
 
 ## What your data need
@@ -41,7 +41,7 @@ Run on a `"linear"` layer (after any drift/batch adjustment) before `transformVa
 ## Evidence
 
 - **Grade:** `B` (last reviewed `2026-09-25`)
-- **Summary:** Constant-sum baseline computed over features observed in every sample; Low et al. (2024) evaluated sum normalization alongside five other sample normalizers and showed sensitivity to unbalanced regulation and large abundant-peak changes.
+- **Summary:** Constant-sum baseline computed over features observed in every active non-blank, non-dilution sample; Low et al. (2024) evaluated sum normalization alongside five other sample normalizers and showed sensitivity to unbalanced regulation and large abundant-peak changes.
 
 ## Messages you may see
 

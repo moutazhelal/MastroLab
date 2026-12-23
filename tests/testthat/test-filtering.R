@@ -67,6 +67,42 @@ test_that("filterFeatures and filterSamples exclude without deleting", {
     expect_identical(sum(SummarizedExperiment::rowData(exAllBack)$excluded), 0L)
 })
 
+test_that("filterFeatures points to testDetection for rare features", {
+    ## Two groups of five; F2 is detected in group b only.
+    mat <- matrix(
+        1000 + seq_len(60L), nrow = 6L,
+        dimnames = list(sprintf("F%d", 1:6), sprintf("S%02d", 1:10))
+    )
+    cd <- data.frame(
+        group = rep(c("a", "b"), each = 5L), row.names = colnames(mat)
+    )
+    gappy <- mat
+    gappy["F2", 1:5] <- NA
+    x <- MastroExperiment(gappy, colData = cd, verbose = FALSE)
+    said <- function(obj, ...) {
+        paste(testthat::capture_messages(
+            filterFeatures(obj, minStudyDetection = 0.8, ...)
+        ), collapse = " ")
+    }
+    expect_match(said(x), "1 of them failed only a detection rule")
+    expect_match(said(x), "testDetection", fixed = TRUE)
+    ## What the message says holds: the test covers F2, and calls it.
+    x <- filterFeatures(x, minStudyDetection = 0.8, verbose = FALSE)
+    x <- suppressWarnings(testDetection(
+        x, group = "group", contrast = c("b", "a"), verbose = FALSE
+    ))
+    det <- results(x, "b_vs_a_detection")
+    expect_true(det["F2", "tested"])
+    expect_lt(det["F2", "pValue"], 0.05)
+
+    ## No pointer where the test would not cover the feature (the user named
+    ## it) and where nothing was set aside for detection.
+    x <- MastroExperiment(gappy, colData = cd, verbose = FALSE)
+    expect_no_match(said(x, exclude = "F2"), "testDetection", fixed = TRUE)
+    whole <- MastroExperiment(mat, colData = cd, verbose = FALSE)
+    expect_no_match(said(whole, exclude = "F1"), "testDetection", fixed = TRUE)
+})
+
 test_that("dropExcluded trims embeddings and clears sample graphs", {
     ex <- qcMetrics(exampleData(), verbose = FALSE)
     SingleCellExperiment::reducedDim(ex, "PCA") <-
@@ -148,4 +184,51 @@ test_that("filtering guards overrides, imputed order, and empty results", {
         filterFeatures(rawEx, maxRSD = 35, from = "raw", verbose = FALSE),
         class = "mastro_warning_order"
     )
+})
+
+test_that("filterFeatures() applies the dilution rule only when it is given", {
+    ex <- exampleData()
+    dil <- which(ex$sampleType == "dilutionQC")
+    raw <- SummarizedExperiment::assay(ex, "raw")
+    raw["M0003", dil] <- 1e4 / ex$dilutionFactor[dil]
+    SummarizedExperiment::assay(ex, "raw", withDimnames = FALSE) <- raw
+    byRSD <- filterFeatures(ex, maxRSD = 1000, verbose = FALSE)
+    expect_false(any(SummarizedExperiment::rowData(byRSD)$excluded))
+    both <- filterFeatures(
+        ex, maxRSD = 1000, minDilutionCor = 0, verbose = FALSE
+    )
+    rd <- SummarizedExperiment::rowData(both)
+    expect_identical(rownames(both)[rd$excluded], "M0003")
+    expect_match(rd["M0003", "excludedReason"], "dilutionCor", fixed = TRUE)
+    ## The other reasons of such a feature stay.
+    raw["M0003", which(ex$sampleType == "pooledQC")[1:5]] <- 1e6
+    SummarizedExperiment::assay(ex, "raw", withDimnames = FALSE) <- raw
+    strict <- filterFeatures(ex, maxRSD = 80, verbose = FALSE)
+    reason <- SummarizedExperiment::rowData(strict)["M0003", "excludedReason"]
+    expect_match(reason, "qcRSD", fixed = TRUE)
+    expect_no_match(reason, "dilutionCor", fixed = TRUE)
+})
+
+test_that("a group without a detection limit is refused", {
+    ex <- qcMetrics(exampleData(), verbose = FALSE)
+    for (call in list(
+        quote(filterFeatures(ex, group = "group")),
+        quote(filterFeatures(ex, maxRSD = 30, group = "group"))
+    )) {
+        expect_error(
+            eval(call), "no effect without .*minStudyDetection",
+            class = "mastro_error_input"
+        )
+    }
+    limited <- filterFeatures(
+        ex, minStudyDetection = 0.8, group = "group", verbose = FALSE
+    )
+    expect_gt(sum(SummarizedExperiment::rowData(limited)$excluded), 0)
+    ## The other route: the flags of `qcMetrics()` follow the groups.
+    flagged <- filterFeatures(
+        qcMetrics(exampleData(), group = "group", verbose = FALSE),
+        verbose = FALSE
+    )
+    log <- provenance(flagged, asList = TRUE)
+    expect_true(log[[length(log)]]$diagnostics$usedGroupLabels)
 })

@@ -107,7 +107,8 @@ See `vignette("preparing-your-data", package = "MastroLab")`.
 exampleData() -> assessDrift() -> correctDrift()
     -> assessBatch() -> correctBatch()
     -> qcMetrics(from = "batchCorrected") -> filterFeatures()
-    -> mastroPipeline() -> pretreat() -> testContrast() -> fitPCA()
+    -> mastroPipeline() -> pretreat() -> testContrast() -> testDetection()
+    -> fitPCA()
     -> assessRobustness() -> plotRobustnessVolcano()
     -> figureSpec() / saveFigure() -> methodsText()
 ```
@@ -147,11 +148,36 @@ On multi-batch studies, align inter-batch offsets (`assessBatch()` and
 `correctBatch()`, using pooled QCs without group labels) before running
 `qcMetrics(from = "batchCorrected")` and `filterFeatures()` so batch offsets do
 not discard biologically informative features (see the website articles
-[Drift and batch correction](https://moutazhelal.github.io/MastroLab/articles/drift-and-batch-correction.html)
-and
-[Case study A: MTBLS79](https://moutazhelal.github.io/MastroLab/articles/case-study-mtbls79.html)):
+[Drift and batch correction][drift article] and
+[Case study A: MTBLS79][MTBLS79 article]).
+The example data have two batches. For a study with a single batch, leave out
+both calls, run `qcMetrics(from = "driftCorrected")` instead, and test without
+`covariates = "batch"`.
 
-```{r quick-qc, fig.width = 6.2, fig.height = 3.8, fig.alt = c("Paired-bootstrap difference plot from assessDrift comparing drift candidates on held-out pooled-QC RSD with the 10% margin as a dashed line.", "Distribution of pooled-QC RSD values across features after drift and batch correction, with the QC filtering threshold marked.")}
+[drift article]:
+https://moutazhelal.github.io/MastroLab/articles/drift-and-batch-correction.html
+[MTBLS79 article]:
+https://moutazhelal.github.io/MastroLab/articles/case-study-mtbls79.html
+
+A table with pooled QCs but no injection order starts at the batch step, because
+drift can be neither assessed nor corrected without the order. Leave out
+`assessDrift()` and `correctDrift()`; `correctBatch()` then aligns the layer
+`"raw"`, and a study with a single batch goes directly to
+`qcMetrics(from = "raw")`. Drift that remains in the data raises `qcRSD`, so
+fewer features may pass the filter. The acquisition times stored with the raw
+files usually give the order.
+
+The example data have both, so all steps run:
+
+```{r quick-qc, fig.width = 6.2, fig.height = 3.8}
+#| fig.alt:
+#|   - >-
+#|     Paired-bootstrap difference plot from assessDrift comparing drift
+#|     candidates on held-out pooled-QC RSD with the 10% margin as a dashed
+#|     line.
+#|   - >-
+#|     Distribution of pooled-QC RSD values across features after drift and
+#|     batch correction, with the QC filtering threshold marked.
 ex <- assessDrift(
     ex,
     candidates = c("none", "linear", "loess"),
@@ -179,17 +205,39 @@ ex <- filterFeatures(ex, verbose = FALSE)
 plotRSD(ex)
 ```
 
+```{r quick-qc-counts, include = FALSE}
+batchTable <- results(ex, "assessBatch")$table
+rownames(batchTable) <- batchTable$candidate
+aligned <- SummarizedExperiment::rowData(ex)
+unaligned <- SummarizedExperiment::rowData(filterFeatures(
+    qcMetrics(includeFeatures(ex), from = "driftCorrected", verbose = FALSE),
+    verbose = FALSE
+))
+percent <- function(x) sprintf("%.1f%%", x)
+```
+
 On these data the drift suggestion is `"none"`: it stays inside the top group
 and is the simplest method, the best candidate does not improve on `"none"` by
 more than 10%, and both halves of the 10,000 resamples agreed (see
 `results(ex, "assessDrift")$summary`). The `"driftCorrected"` layer therefore
 holds the values unchanged. `assessBatch()` then shows that pooled-QC batch
 ratio alignment (`"batchRatio"`, applied here as this tutorial's default)
-reduces held-out RMS QC RSD from 18.4% to 12.7% (`batchR2` from 0.012 to
-0.003). Computing QC metrics on `"batchCorrected"` removes across-batch-only
-RSD flags and excludes 20 noisy or poorly detected features instead of 41,
-rescuing planted feature `M0005` (18.8% worst-batch RSD versus 33.0% run-wide
-RSD before batch alignment).
+reduces held-out RMS QC RSD from
+`r percent(batchTable["none", "heldOutRmsRSD"])` to
+`r percent(batchTable["batchRatio", "heldOutRmsRSD"])` (`batchR2` from
+`r sprintf("%.3f", batchTable["none", "batchR2"])` to
+`r sprintf("%.3f", batchTable["batchRatio", "batchR2"])`). Computing QC metrics
+on `"batchCorrected"` removes across-batch-only RSD flags and excludes
+`r sum(aligned$excluded)` noisy or poorly detected features instead of
+`r sum(unaligned$excluded)`, rescuing planted feature `M0005`
+(`r percent(unaligned["M0005", "worstBatchQCRSD"])` worst-batch RSD versus
+`r percent(unaligned["M0005", "qcRSD"])` run-wide RSD before batch alignment).
+
+The filter also sets aside features detected in too few samples, and a
+metabolite that is present in one group and absent in the other can be among
+them. The fold-change test of step 3 cannot see such a metabolite;
+`testDetection()`, in the same step, tests the features that only a detection
+rule set aside.
 
 On your own data,
 `suggested(ex, "assessDrift")` returns `NA` when too few pooled QCs can be held
@@ -232,17 +280,25 @@ complete-matrix route.
 
 `assessRobustness()` then re-evaluates the contrast across alternative
 preprocessing pipelines to distinguish findings that stay stable across the
-listed pipelines from pipeline-fragile hits. Because `"batchRatio"` aligned batches using pooled QCs without group labels, we
-test the contrast directly below (in multi-batch studies without matrix-level
-batch alignment, pass `covariates = "batch"` to `testContrast()` so batch
-offsets are adjusted inside the linear model) and compare against
+listed pipelines from pipeline-fragile hits.
+
+The study has two batches, so batch goes into the model with
+`covariates = "batch"`, although `"batchRatio"` has aligned them. The alignment
+is fitted to the pooled QCs, and a difference between batches that the pooled
+QCs do not show stays in the study samples. When the groups are uneven over the
+batches, it counts as a group difference. The result is compared with
 `metadata(ex)$simulationTruth$trueDiffFeatures`:
 
-```{r quick-inference, fig.width = 6.4, fig.height = 5.6, fig.alt = "Robustness volcano plot showing feature effect sizes and significance across candidate pipelines, distinguishing robust consensus hits from pipeline-fragile calls."}
+```{r quick-inference, fig.width = 6.4, fig.height = 5.6}
+#| fig.alt: >-
+#|   Robustness volcano plot showing the median effect of each feature across
+#|   the four pipelines against its partial-conjunction p-value, colored by
+#|   consensus class.
 ex <- testContrast(
     ex,
     group = "group",
     contrast = c("treated", "control"),
+    covariates = "batch",
     verbose = FALSE
 )
 resTbl <- results(ex, "treated_vs_control")
@@ -253,6 +309,15 @@ c(
     plantedRecovered = sum(sigIds %in% truth),
     falseCalls = sum(!(sigIds %in% truth))
 )
+
+ex <- testDetection(
+    ex,
+    group = "group",
+    contrast = c("treated", "control"),
+    batch = "batch",
+    verbose = FALSE
+)
+sum(results(ex, "treated_vs_control_detection")$called)
 
 ex <- imputeMissing(ex, method = "halfMin", verbose = FALSE)
 ex <- scaleFeatures(ex, method = "pareto", verbose = FALSE)
@@ -265,16 +330,44 @@ ex <- assessRobustness(
     transformation = c("log", "glog"),
     group = "group",
     contrast = c("treated", "control"),
+    covariates = "batch",
     verbose = FALSE
 )
 plotRobustnessVolcano(ex, "robustness")
 ```
 
+```{r robust-counts, include = FALSE}
+classes <- results(ex, "robustness_features")
+robustIds <- rownames(classes)[classes$classification %in% "robust"]
+sensitiveIds <- rownames(classes)[
+    classes$classification %in% "pipelineSensitive"
+]
+```
+
+`testDetection()` compares how often each feature was detected in the two groups
+with Fisher's exact test, here within each batch. It calls no feature in these
+data. In a study in which some metabolites occur mainly in one group it adds
+findings that have no fold change, so report its table beside that of the
+contrast (see [Two groups, no pooled QCs][two groups article]
+for an example with such metabolites, and `plotDetection()` for the figure).
+
+[two groups article]:
+https://moutazhelal.github.io/MastroLab/articles/two-groups-without-qcs.html
+
 Across this four-pipeline grid (2 normalization × 2 transformation methods on
-the batch-corrected layer), `assessRobustness()` separates the 15 robust
-consensus calls (all 15 recovered planted differences, 0 false calls) from the
-2 pipeline-sensitive calls (`M0026` and `M0029`, both false calls under the
-single reference pipeline).
+the batch-corrected layer), `assessRobustness()` classifies
+`r length(robustIds)` features as robust and `r length(sensitiveIds)` as
+pipeline-sensitive. Of the robust features, `r sum(robustIds %in% truth)` have a
+planted difference and `r sum(!robustIds %in% truth)` do not. Agreement across
+pipelines alone does not show that a call is true, because all pipelines use the
+same samples.
+
+The grid runs each method with its defaults. Its PQN reference is the median of
+all samples except blanks and dilution QCs, whereas `pipe` took it from the
+pooled QCs, so on other data the reference pipeline can call a few features more
+or fewer than the contrast above. To include a pipeline exactly as it was
+applied, pass it as `pipelines = list(applied = pipe, ...)` with
+`reference = "applied"`.
 
 ### 4. Journal-sized figures and provenance-backed Methods text
 
@@ -320,7 +413,8 @@ identical(layers(restored), layers(ex))
   rather than relying on `suggested()` alone.
 - In `plotRobustnessVolcano()`, `"robust"` means stable across the pipelines
   you listed (`propSig >= 0.90`, `janusFlag == FALSE`), not independently
-  validated in a new cohort. Check `kEffective` and stage variance to judge how
+  validated in a new cohort. Check the agreement between pipelines printed
+  with the result and the stage variance to judge how
   much the listed pipelines actually differed (see
   `vignette("statistics-that-hold-up", package = "MastroLab")`).
 
@@ -350,7 +444,8 @@ software versions, QC thresholds, chosen methods, seeds, and the
   `correctBatch()`
 - Preprocessing: `mastroPipeline()`, `pretreat()`, `imputeMissing()`,
   `scaleFeatures()`
-- Statistics and models: `testContrast()`, `fitPCA()`, `plotVolcano()`
+- Statistics and models: `testContrast()`, `testDetection()`, `fitPCA()`,
+  `plotVolcano()`
 - Robustness: `assessRobustness()`, `plotRobustnessVolcano()`
 - Figures: `figureSpec()`, `saveFigure()`
 - Provenance and reporting: `methodsText()`, `provenance()`, `results()`

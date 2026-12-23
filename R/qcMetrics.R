@@ -148,12 +148,12 @@ NULL
 .abortDetectedStates <- function(got) {
     .mastroAbort(c(
         "{.arg detectedStates} must name labels from
-         {.val {(.detectableStates)}}, or be {.code character()}.",
+        {.val {(.detectableStates)}}, or be {.code character()}.",
         "x" = "Not allowed: {.val {got}}. A measured value counts as
-               detected only when it is above zero; {.val notDetected} and
-               {.val missing} never count.",
+            detected only when it is above zero; {.val notDetected} and
+            {.val missing} never count.",
         "i" = "The default {.code c(\"belowLOQ\", \"aboveLOQ\")} counts a
-               gap recorded as outside the range of quantification."
+            gap recorded as outside the range of quantification."
     ))
 }
 
@@ -267,15 +267,28 @@ NULL
 ## Blank ratios per blank type (process, solvent), the worse of the two, the
 ## text naming the type(s) beyond `limit`, and a note where blank signal has
 ## no reference to be compared with.
-.blankQCMetrics <- function(mat, masks, limit) {
+.blankQCMetrics <- function(mat, status, masks, limit) {
     actF <- masks$actFeat
     refMed <- .calcBlankReference(
         mat[actF, masks$qc, drop = FALSE], mat[actF, masks$study, drop = FALSE]
     )
     blankMat <- mat[actF, masks$blank, drop = FALSE]
+    ## Blanks whose only signal lies above the limit of quantification hold no
+    ## number, but they are not clean: their ratio is unknown (NA), not 0.
+    onlyAbove <- function(cols) {
+        above <- status[actF, cols, drop = FALSE] == "aboveLOQ"
+        measured <- !is.na(mat[actF, cols, drop = FALSE])
+        rowSums(above) > 0L & rowSums(measured) == 0L
+    }
     proc <- .calcBlankRatio(mat[actF, masks$processBlank, drop = FALSE], refMed)
     solv <- .calcBlankRatio(mat[actF, masks$solventBlank, drop = FALSE], refMed)
+    aboveProc <- onlyAbove(masks$processBlank)
+    aboveSolv <- onlyAbove(masks$solventBlank)
+    proc[aboveProc] <- NA_real_
+    solv[aboveSolv] <- NA_real_
     worst <- pmax(proc, solv, na.rm = TRUE)
+    unknown <- (aboveProc | aboveSolv) & !(!is.na(worst) & worst > limit)
+    worst[unknown] <- NA_real_
     over <- cbind(!is.na(proc) & proc > limit, !is.na(solv) & solv > limit)
     typeText <- c(
         "", " (process blank)", " (solvent blank)",
@@ -284,14 +297,15 @@ NULL
     type <- typeText[1L + over[, 1L] + 2L * over[, 2L]]
     seen <- MatrixGenerics::rowSums2(!is.na(blankMat) & blankMat > 0) > 0L
     noRef <- seen & (is.na(refMed) | refMed <= 0)
+    note <- ifelse(
+        noRef,
+        "blank ratio not computed: not detected in any QC or study sample", ""
+    )
+    note[unknown] <-
+        "blank ratio not computed: blank above the limit of quantification"
     list(
         processBlankRatio = proc, solventBlankRatio = solv,
-        blankRatio = worst, type = type,
-        note = ifelse(
-            noRef,
-            "blank ratio not computed: not detected in any QC or study sample",
-            ""
-        )
+        blankRatio = worst, type = type, note = note
     )
 }
 
@@ -356,11 +370,11 @@ NULL
         .mastroWarn(
             c(
                 "Group(s) {.val {single}} in {.code colData(x)${group}} have a
-                 single study sample and are not used for the detection rule.",
+                single study sample and are not used for the detection rule.",
                 "x" = "One sample cannot show a detection rate across a group;
-                       it would rescue every feature detected in it.",
+                    it would rescue every feature detected in it.",
                 "i" = "Correct the label if it is a typing variant of another
-                       group."
+                    group."
             ),
             class = "mastro_warning_input"
         )
@@ -373,8 +387,8 @@ NULL
         .mastroWarn(
             c(
                 "Group labels {.val {clash}} in {.code colData(x)${group}}
-                 differ only in letter case and are treated as different
-                 groups.",
+                differ only in letter case and are treated as different
+                groups.",
                 "i" = "Make the labels identical if they are one group."
             ),
             class = "mastro_warning_input"
@@ -400,7 +414,7 @@ NULL
     stStatus <- status[actF, masks$study, drop = FALSE]
     states <- cfg$detectedStates
     naVec <- rep(NA_real_, sum(actF))
-    blank <- .blankQCMetrics(mat, masks, cfg$maxBlankRatio)
+    blank <- .blankQCMetrics(mat, status, masks, cfg$maxBlankRatio)
     metrics <- data.frame(
         qcDetectionRate = if (ncol(qcMat) > 0L) {
             MatrixGenerics::rowMeans2(.isDetected(qcMat, qcStatus, states))
@@ -702,7 +716,7 @@ NULL
         canFit <- (sum(ok) >= 4L) && (stats::sd(yi[ok]) > 0) &&
             (stats::sd(inj[ok]) > 0)
         if (canFit) {
-            fit <- stats::lm(yi[ok] ~ inj[ok])
+            fit <- stats::lm(yi[ok] ~ I(inj[ok] - mean(inj[ok])))
             slopes[i] <- unname(stats::coef(fit)[2L])
             r2s[i] <- summary(fit)$r.squared
         }
@@ -1198,9 +1212,9 @@ NULL
             .mastroWarn(
                 c(
                     "Batch(es) {.val {bare}} hold study samples but no QC-role
-                     sample from {.arg qcSamples}.",
+                    sample from {.arg qcSamples}.",
                     "x" = "QC precision, and anything fitted on the QC role,
-                           says nothing about these batches.",
+                        says nothing about these batches.",
                     "i" = "Name repeated injections from every batch."
                 ),
                 class = "mastro_warning_requirement"
@@ -1228,10 +1242,10 @@ NULL
     .mastroWarn(
         c(
             "The QC-role samples do not span the run: {nBefore} study
-             sample(s) were injected before the first and {nAfter} study
-             sample(s) after the last QC-role injection.",
+            sample(s) were injected before the first and {nAfter} study
+            sample(s) after the last QC-role injection.",
             "x" = "Trends along the run cannot be judged outside the span of
-                   the QC-role samples.",
+                the QC-role samples.",
             "i" = "Name repeated injections spread over the whole run."
         ),
         class = "mastro_warning_requirement"
@@ -1268,7 +1282,7 @@ NULL
 }
 
 .assembleQCSummaryResult <- function(
-    layerName, masks, qc, cfg, group, qcSamples = NULL
+    layerName, masks, qc, cfg, group, qcSamples = NULL, batch = "batch"
 ) {
     featRules <- .ruleSummary(
         .featureQCRules(cfg, masks, hasGroup = !is.null(group)),
@@ -1283,6 +1297,7 @@ NULL
             robust = isTRUE(cfg$robust),
             usedGroupLabels = !is.null(group),
             groupColumn = group,
+            batchColumn = batch,
             qcSamples = qcSamples,
             nFeatures = as.integer(nrow(qc$features)),
             nActiveFeatures = as.integer(sum(masks$actFeat)),
@@ -1456,10 +1471,10 @@ NULL
         .mastroInform(
             c(
                 "Fewer than 3 active QC samples ({sum(masks$qc)} active QC
-                 sample(s) found): {.code qcRSD} and {.code dRatio} are NA
-                 and the QC detection rule is not applied.",
+                sample(s) found): {.code qcRSD} and {.code dRatio} are NA
+                and the QC detection rule is not applied.",
                 "i" = "{.code qcDetectionRate} is still reported when at
-                       least one QC is present."
+                    least one QC is present."
             ),
             verbose = verbose
         )
@@ -1479,27 +1494,27 @@ NULL
         any(table(.extractGroupVector(x, group, masks$study)) >= 2L)
     rule <- if (sum(masks$study) == 0L) {
         c("i" = "The study-detection rule ({.arg minStudyDetection}) was
-                 not applied: no study sample is active.")
+                not applied: no study sample is active.")
     } else if (!usable) {
         c("i" = "The study-detection rule ({.arg minStudyDetection}) was
-                 not applied: no group of {.code colData(x)${group}} has
-                 two or more active study samples.")
+                not applied: no group of {.code colData(x)${group}} has
+                two or more active study samples.")
     } else if (is.null(group)) {
         c(
             "i" = "Study detection was judged over all study samples
-                   together: {sum(qc$features$flagStudyDetection)}
-                   feature(s) detected in less than
-                   {signif(100 * cfg$minStudyDetection, 3)}% of them were
-                   flagged by this rule.",
+                together: {sum(qc$features$flagStudyDetection)}
+                feature(s) detected in less than
+                {signif(100 * cfg$minStudyDetection, 3)}% of them were
+                flagged by this rule.",
             " " = "To change the rule, give {.arg group} to judge detection
-                   per group, or set {.arg minStudyDetection}."
+                per group, or set {.arg minStudyDetection}."
         )
     } else {
         c("i" = "Study detection was judged per group of
-                 {.code colData(x)${group}}: a feature passes when it is
-                 detected in at least
-                 {signif(100 * cfg$minStudyDetection, 3)}% of the study
-                 samples of at least one group.")
+                {.code colData(x)${group}}: a feature passes when it is
+                detected in at least
+                {signif(100 * cfg$minStudyDetection, 3)}% of the study
+                samples of at least one group.")
     }
     .mastroInform(
         c(
@@ -1510,11 +1525,35 @@ NULL
                 "{sum(qc$samples$qcSampleFlagged)}/{sum(masks$actSamp)}",
                 "active sample(s) flagged."
             ),
+            .qcRuleCountsNote(qc$features),
             rule,
             .detectedStatesNote(x, cfg$detectedStates, masks)
         ),
         verbose = verbose
     )
+}
+
+## The line of the qcMetrics() message that counts the flagged features by
+## rule, so that the reader sees which rule accounts for the total. A feature
+## flagged by two rules is counted under both. No line when none is flagged.
+.qcRuleCountsNote <- function(features) {
+    rules <- c(
+        flagQCRSD = "QC RSD", flagDRatio = "D-ratio",
+        flagQCDetection = "QC detection",
+        flagStudyDetection = "study detection", flagBlank = "blank ratio",
+        flagDilution = "dilution response"
+    )
+    rules <- rules[names(rules) %in% names(features)]
+    n <- vapply(names(rules), function(col) {
+        sum(features[[col]] %in% TRUE)
+    }, integer(1))
+    if (!any(n > 0L)) {
+        return(character())
+    }
+    shown <- paste(sprintf("%s %d", rules[n > 0L], n[n > 0L]), collapse = ", ")
+    c("i" = .cliLiteral(paste0(
+        "Flagged by rule (one feature can be flagged by several): ", shown, "."
+    )))
 }
 
 ## The line of the qcMetrics() message about the limit labels ("belowLOD",
@@ -1676,7 +1715,9 @@ NULL
 #'     type named in the reason. The reference is the pooled-QC median (at
 #'     least 3 QCs, at least one detecting the feature), otherwise the
 #'     study-sample median; without any reference the ratio is `NA` and
-#'     `rowData(x)$qcNote` says why.
+#'     `rowData(x)$qcNote` says why. The same holds when the only values of a
+#'     blank type lie above the limit of quantification and no other blank type
+#'     exceeds the threshold.
 #' @param minDilutionCor Numeric scalar in `[0, 1]` (`0.70` by default): minimum
 #'     Pearson correlation of each feature's intensity with
 #'     `colData(x)$dilutionFactor` across `dilutionQC` injections when at
@@ -1821,7 +1862,8 @@ qcMetrics <- function(
     qc <- .computeQCTables(x, layerName, masks, groupVec, batch, cfg)
     recQCSamps <- if (!is.null(qcSamples)) colnames(x)[masks$qc] else NULL
     summaryObj <- .assembleQCSummaryResult(
-        layerName, masks, qc, cfg, group, qcSamples = recQCSamps
+        layerName, masks, qc, cfg, group, qcSamples = recQCSamps,
+        batch = batch
     )
     x <- .storeQCResults(x, qc, summaryObj, layerName)
     .informQCOutcome(x, layerName, masks, qc, cfg, group, verbose)

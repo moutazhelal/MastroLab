@@ -25,8 +25,8 @@ Fits group linear effects with `ProteoMM::eig_norm1` and subtracts permutation-s
 - **Learns parameters from (`fitOn`):** `all` (active non-blank samples with non-missing `group` labels; unlabeled pooled QCs and blanks are excluded)
 - **QC samples:** `none`: requires no pooled QCs (runs without them; unlabeled pooled QCs and blanks are excluded from fitting and copied unchanged)
 - **Metadata requirements:** `groupLabels`
-- **Minimum active size:** 15 feature(s), 2 sample(s)
-- **Computed separately per ion mode:** `FALSE`
+- **Minimum active size:** 15 feature(s) per ion mode, 2 sample(s)
+- **Computed separately per ion mode:** `TRUE`
 - **Complexity tier:** 4 (0-5)
 - **Optional backend package:** `ProteoMM` (`Suggests`)
 

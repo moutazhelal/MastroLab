@@ -64,7 +64,10 @@ evaluate QC metrics and missingness on the `"driftCorrected"` layer. On
 (not tested on those data), and you should still read
 `results(ex, "assessDrift")$summary` and inspect `plotRunOrder(ex)`:
 
-```{r diagnose-data, fig.alt = "Feature missing-value rates plotted against mean abundance on exampleData, showing higher missingness among low-abundance features."}
+```{r diagnose-data}
+#| fig.alt: >-
+#|   Feature missing-value rates plotted against mean abundance on exampleData,
+#|   showing higher missingness among low-abundance features.
 library(MastroLab)
 
 ex <- exampleData()
@@ -108,8 +111,9 @@ ex <- transformValues(ex, method = "log", base = 2, verbose = FALSE)
 PQN checks each non-blank sample's symmetry factor (Low et al., 2024) per ion
 mode against a sampling-aware band (at least `0.80`–`1.25`). On filtered
 `exampleData()`, all study and pooled-QC samples stay inside the expected range;
-if a warning fires on your own cohort, inspect `plotSymmetry()` and
-`plotDisagreement()` rather than switching normalizers on the warning alone.
+if a warning fires on your own cohort, run `assessNormalization()` and inspect
+`plotSymmetry()` and `plotDisagreement()` rather than switching normalizers on
+the warning alone.
 
 ### 2. Benchmark candidate imputers with `assessImputation()`
 
@@ -157,13 +161,14 @@ shows no statistically significant intensity trend (`rhoIntensity` =
 `r round(mech$rhoIntensity, 3)`, `pValue` = `r signif(mech$pValue, 3)`).
 `diagnoseMissingness()` and `assessImputation()` agree on the mechanism. Here
 `wMNAR` = `r mech$wMNAR` and `significantMNAR` = `r mech$significantMNAR`. Both
-halves of the 100 masks agree on `"median"`, and the summary notes that
-`"median"` is suggested as the simplest method in the top group while
-`"knnSample"` scored best
-(`r formatC(impTbl$medianFeatureLog2RMSE[impTbl$candidate == "knnSample"], format = "f", digits = 3)`
-vs
-`r formatC(impTbl$medianFeatureLog2RMSE[impTbl$candidate == "median"], format = "f", digits = 3)`
-log2 RMSE).
+halves of the 100 masks agree on `"knnSample"`, which leads all other
+candidates beyond the 10% margin
+(`r formatC(impTbl$medianFeatureLog2RMSE[impTbl$candidate == "knnSample"],
+format = "f", digits = 3)`
+against
+`r formatC(impTbl$medianFeatureLog2RMSE[impTbl$candidate == "median"],
+format = "f", digits = 3)`
+log2 RMSE for `"median"`, the next best).
 
 The absence of a statistically significant cross-feature intensity
 trend does not prove missing values are MAR: analyte-specific detection limits
@@ -180,7 +185,10 @@ unimputed (`method = "none"`) for univariate linear models. For multivariate
 models, compare left-censored (`"qrilc"`, `"halfMin"`) and `"hybrid"` imputers
 in `assessRobustness()`. The summary panel draws the scores:
 
-```{r assess-imputers-plot, fig.alt = "Assessment summary plot comparing imputation candidates on masked-value reconstruction error."}
+```{r assess-imputers-plot}
+#| fig.alt: >-
+#|   Assessment summary plot comparing imputation candidates on masked-value
+#|   reconstruction error.
 plotAssessmentSummary(ex, "assessImputation")
 ```
 

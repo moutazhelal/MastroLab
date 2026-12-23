@@ -143,8 +143,9 @@ active sample with a run position and a stored median, whatever
 Draws, from the stored \code{qcMetrics()} result, each sample's median log2
 intensity against its position in the run (\code{colData(x)$injectionOrder}),
 colored and shaped by sample role. The study-sample median appears as a
-dashed line, with one panel per batch. Drift, failed injections and
-blanks stand out. Nothing is recomputed.
+dashed line, with one panel per batch, in the order of the run or, when the
+run order starts again in every batch, of the sample table. Drift, failed
+injections and blanks stand out. Nothing is recomputed.
 }
 \details{
 Defaults of this plot: a free panel shape, opaque points, and the legend

@@ -156,7 +156,7 @@ statistics.
 The polarity of mass-spectrometry ionization (`"positive"` / ESI+ or
 `"negative"` / ESI−) recorded in `rowData(x)$ionMode`: drift and batch models,
 internal-standard matches, most sample-level normalizations (except
-`"measuredFactor"` and `"eigenMS"`), and the `"log"`, `"glog"`, `"vsn"`,
+`"measuredFactor"`), and the `"log"`, `"glog"`, `"vsn"`,
 `"clr"`, and `"alr"` transformations are computed separately per mode.
 
 - *In MastroLab:* `MastroExperiment()`, `combineIonModes()`,
@@ -197,11 +197,12 @@ evidence grade and its reference.
 ### Multiverse (robustness)
 
 Rerunning a declared test across a user-specified or assessed set of processing
-pipelines to show which findings hold up. The set is gated by the drift check
-when drift varies and at least 5 pooled QCs can be held out, by a measured
-factor when supplied, or ungated when no gate applies. For each feature, the
-share of the pipelines in which it is significant in one direction is `propSig`
-(robustness requires at least two distinct analyses).
+pipelines to show which findings hold up. A set taken from `assessPipelines()`
+is gated by the drift check when drift varies and at least 5 pooled QCs can be
+held out, and by a measured factor when one is supplied; a set that you list
+yourself is not gated. For each feature, the share of the pipelines in which it
+is significant in one direction is `propSig` (robustness requires at least two
+distinct analyses).
 
 - *In MastroLab:* `assessRobustness()`, `plotRobustnessVolcano()`,
   `plotSpecCurve()`, `plotStageVariance()`.
@@ -214,9 +215,9 @@ Adjusting the intensities of each sample to remove differences in dilution
 and loading between samples.
 
 - PQN (probabilistic quotient normalization) divides each sample by the
-  median quotient of its intensities to a reference spectrum (all active
-  non-blank samples by default; needs no pooled QCs or control group), checked
-  by the symmetry factor. Dieterle et al. (2006),
+  median quotient of its intensities to a reference spectrum (by default all
+  active samples except blanks and dilution QCs; needs no pooled QCs or
+  control group), checked by the symmetry factor. Dieterle et al. (2006),
   [doi:10.1021/ac051632c](https://doi.org/10.1021/ac051632c).
 - MDFC (maximal density fold change) estimates each sample's dilution
   factor from the kernel-density mode of log2 quotients (also needs no pooled
@@ -318,8 +319,8 @@ before normalization. Outside the expected symmetric band (at least `0.80` to
 `1.25`, widened automatically for smaller feature counts and wide feature
 spread), the sample is asymmetric, and a scale-based normalization assumes that
 most features do not change, which such a sample may not meet. Do not switch
-normalization methods on a symmetry warning alone; inspect `plotSymmetry()`,
-`plotDisagreement()`, and `assessRobustness()`.
+normalization methods on a symmetry warning alone; run `assessNormalization()`
+and inspect `plotSymmetry()`, `plotDisagreement()`, and `assessRobustness()`.
 
 - *In MastroLab:* `normalizeSamples()` computes it for every sample and
   warns about non-blank samples outside the expected symmetric band;

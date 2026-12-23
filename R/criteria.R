@@ -85,14 +85,16 @@ NULL
 ##   CLR replaced come back as their replacement values.
 ## - sqrt and cube root: fixed exponents, x = y^2 and x = y^3.
 ## ALR stores no values of its reference, so it has no inverse here.
-.transformInverse <- function(method, learned) {
+.transformInverse <- function(method, learned, preserveNormalization = FALSE) {
     switch(
         method,
         sqrt = function(mat) mat^2,
         cubeRoot = function(mat) mat^3,
         log = .logInverse(learned),
         glog = .glogInverse(learned),
-        clr = .clrInverse(learned),
+        clr = .clrInverse(
+            learned, preserveNormalization = preserveNormalization
+        ),
         NULL
     )
 }
@@ -128,11 +130,23 @@ NULL
     }
 }
 
-.clrInverse <- function(learned) {
+.clrPreservedInverse <- function(base, logGeo) {
+    fin <- logGeo[is.finite(logGeo)]
+    if (length(fin) == 0L) {
+        return(NULL)
+    }
+    refLogGeo <- stats::median(fin)
+    function(mat) base^(mat + refLogGeo)
+}
+
+.clrInverse <- function(learned, preserveNormalization = FALSE) {
     base <- .learnedBase(learned)
     logGeo <- learned$logGeoMean
     if (is.null(base) || !is.numeric(logGeo) || is.null(names(logGeo))) {
         return(NULL)
+    }
+    if (isTRUE(preserveNormalization)) {
+        return(.clrPreservedInverse(base, logGeo))
     }
     function(mat) {
         out <- mat
@@ -166,7 +180,34 @@ NULL
     )
 }
 
-.vsnInverse <- function(learned, sampleIds) {
+.vsnPreservedInverse <- function(co, learned, sampleIds) {
+    skipped <- as.integer(learned$skippedBlanks)
+    keepB <- rep(TRUE, length(co$b))
+    if (length(skipped) > 0L) {
+        inBounds <- is.finite(skipped) & skipped >= 1L &
+            skipped <= length(keepB)
+        keepB[skipped[inBounds]] <- FALSE
+    }
+    bVals <- co$b[keepB & is.finite(co$b) & co$b > 0]
+    if (length(bVals) == 0L) {
+        return(NULL)
+    }
+    bRef <- exp(stats::median(log(bVals)))
+    function(mat) {
+        out <- mat
+        out[] <- NA_real_
+        fitted <- which(colnames(mat) %in% sampleIds)
+        if (length(fitted) == 0L) {
+            return(out)
+        }
+        out[, fitted] <- sinh(
+            (mat[, fitted, drop = FALSE] + co$hOff) * log(2)
+        ) / bRef
+        out
+    }
+}
+
+.vsnInverse <- function(learned, sampleIds, preserveNormalization = FALSE) {
     fit <- learned$vsnFit
     if (is.null(fit) || !requireNamespace("vsn", quietly = TRUE)) {
         return(NULL)
@@ -174,6 +215,9 @@ NULL
     co <- .vsnCoefficients(fit, sampleIds)
     if (is.null(co)) {
         return(NULL)
+    }
+    if (isTRUE(preserveNormalization)) {
+        return(.vsnPreservedInverse(co, learned, sampleIds))
     }
     function(mat) {
         out <- mat
@@ -320,23 +364,35 @@ NULL
     max(relErr) < 1e-6
 }
 
-## VSN learns one calibration per sample; the samples the fit saw are the
-## columns of the transformed layer with values in that ion mode's rows.
-.vsnModeInverse <- function(x, row, learnedMode, modeName) {
+## VSN learns one calibration per sample; use recorded `sampleIds` when
+## stored (preserving alignment even when sparse blank columns are NA), else
+## fall back to columns of the transformed layer with finite values.
+.vsnModeInverse <- function(
+    x, row, learnedMode, modeName, preserveNormalization = FALSE
+) {
     if (!row$name %in% SummarizedExperiment::assayNames(x)) {
         return(NULL)
     }
-    layerMat <- SummarizedExperiment::assay(x, row$name)
-    rows <- if (is.null(modeName)) {
-        seq_len(nrow(layerMat))
-    } else {
-        which(.featureModeMap(x)[rownames(layerMat)] == modeName)
+    sampleIds <- learnedMode$sampleIds
+    if (is.null(sampleIds)) {
+        layerMat <- SummarizedExperiment::assay(x, row$name)
+        rows <- if (is.null(modeName)) {
+            seq_len(nrow(layerMat))
+        } else {
+            which(.featureModeMap(x)[rownames(layerMat)] == modeName)
+        }
+        seen <- colSums(is.finite(layerMat[rows, , drop = FALSE])) > 0L
+        sampleIds <- colnames(layerMat)[seen]
     }
-    seen <- colSums(is.finite(layerMat[rows, , drop = FALSE])) > 0L
-    .vsnInverse(learnedMode, colnames(layerMat)[seen])
+    .vsnInverse(
+        learnedMode, sampleIds,
+        preserveNormalization = preserveNormalization
+    )
 }
 
-.buildModeInverses <- function(x, row, method, learned) {
+.buildModeInverses <- function(
+    x, row, method, learned, preserveNormalization = FALSE
+) {
     field <- switch(
         method, log = "base", glog = "lambda", vsn = "vsnFit",
         clr = "logGeoMean", NULL
@@ -348,10 +404,14 @@ NULL
     invList <- lapply(seq_along(perMode), function(k) {
         if (identical(method, "vsn")) {
             return(.vsnModeInverse(
-                x, row, perMode[[k]], names(perMode)[k]
+                x, row, perMode[[k]], names(perMode)[k],
+                preserveNormalization = preserveNormalization
             ))
         }
-        .transformInverse(method, perMode[[k]])
+        .transformInverse(
+            method, perMode[[k]],
+            preserveNormalization = preserveNormalization
+        )
     })
     if (any(vapply(invList, is.null, logical(1)))) {
         return(NULL)
@@ -370,9 +430,31 @@ NULL
     if (length(hits) == 0L) list() else prov$learned[[hits[length(hits)]]]
 }
 
+.selectLayerInverse <- function(
+    x, row, method, learned, preserveNormalization
+) {
+    exactToLinear <- .buildModeInverses(
+        x, row, method, learned, preserveNormalization = FALSE
+    )
+    unverified <- !is.null(exactToLinear) && identical(method, "vsn") &&
+        !.inverseReproducesParent(x, row, exactToLinear)
+    if (is.null(exactToLinear) || unverified) {
+        return(NULL)
+    }
+    wantPreserved <- isTRUE(preserveNormalization) &&
+        method %in% c("vsn", "clr")
+    if (!wantPreserved) {
+        return(exactToLinear)
+    }
+    .buildModeInverses(x, row, method, learned, preserveNormalization = TRUE)
+}
+
 ## Scale spec of a stored layer, read from its lineage and the provenance of
-## the transformation that set its scale.
-.layerScaleSpec <- function(x, layerName) {
+## the transformation that set its scale. When `preserveNormalization = TRUE`,
+## normalizing transformations (`vsn`, `clr`) invert only the nonlinear scale
+## compression using a global reference constant, keeping their per-sample
+## calibration intact for cross-pipeline scoring.
+.layerScaleSpec <- function(x, layerName, preserveNormalization = FALSE) {
     tbl <- .fullLayerTable(x)
     here <- tbl[match(layerName, tbl$name), , drop = FALSE]
     scaleName <- as.character(here$scale)
@@ -387,12 +469,11 @@ NULL
         )))
     }
     method <- as.character(row$method)
-    toLinear <- .buildModeInverses(
-        x, row, method, .learnedOfLayer(x, row$name)
+    learned <- .learnedOfLayer(x, row$name)
+    toLinear <- .selectLayerInverse(
+        x, row, method, learned, preserveNormalization
     )
-    unverified <- !is.null(toLinear) && identical(method, "vsn") &&
-        !.inverseReproducesParent(x, row, toLinear)
-    if (is.null(toLinear) || unverified) {
+    if (is.null(toLinear)) {
         return(.noInverseSpec(scaleName, sprintf(
             "Transformation \"%s\" (layer \"%s\")", method, row$name
         )))
@@ -576,7 +657,7 @@ NULL
             "pseudoinverse used|neighborhood radius|",
             "reciprocal condition number|other near singularities|",
             "k-d tree limited by memory|span too small|",
-            "zero-width neighborhood"
+            "zero-width neighborhood|NaNs produced"
         ),
         msg
     )
@@ -903,21 +984,25 @@ NULL
     )
 }
 
+.symmetryReferencePos <- function(sampleRoles, nCol, studyPos, qcPos) {
+    if (!is.null(sampleRoles) && length(sampleRoles) == nCol) {
+        roles <- as.character(sampleRoles)
+        refMask <- !roles %in% c("processBlank", "solventBlank", "dilutionQC")
+        if (!any(refMask)) {
+            refMask <- !roles %in% c("processBlank", "solventBlank")
+        }
+        if (any(refMask)) {
+            return(which(refMask))
+        }
+    }
+    sort(unique(c(studyPos, qcPos)))
+}
+
 .studySymmetryProfile <- function(
     rawSub, rawLog2, layerScale, studyPos, qcPos, sampleRoles = NULL,
     ionMode = NULL
 ) {
-    hasRoles <- !is.null(sampleRoles) && length(sampleRoles) == ncol(rawSub)
-    nonBlank <- if (hasRoles) {
-        !as.character(sampleRoles) %in% c("processBlank", "solventBlank")
-    } else {
-        rep(FALSE, ncol(rawSub))
-    }
-    refPos <- if (any(nonBlank)) {
-        which(nonBlank)
-    } else {
-        sort(unique(c(studyPos, qcPos)))
-    }
+    refPos <- .symmetryReferencePos(sampleRoles, ncol(rawSub), studyPos, qcPos)
     modes <- if (!is.null(ionMode) && length(ionMode) == nrow(rawSub)) {
         unique(as.character(ionMode))
     } else {
@@ -1001,25 +1086,32 @@ NULL
     )
 }
 
-## Per-sample RLE median and spread, with each sample's injection order
-## (NA when the run order is not recorded) so the panel can follow the run.
+## The places of the active samples along the run in a figure; NULL when the run
+## order is not recorded.
+.contextPositions <- function(sampleCtx) {
+    if (is.null(sampleCtx$injectionOrder)) {
+        return(NULL)
+    }
+    .runPositions(sampleCtx$injectionOrder, sampleCtx$batchVec)
+}
+
+## Per-sample RLE median and spread, with each sample's place along the run and
+## the title of that axis (.contextPositions(); NA when the run order is not
+## recorded) so the panel can follow the run.
 .sampleRLESummary <- function(
-    log2Mat, candidateId, roles, injectionOrder = NULL
+    log2Mat, candidateId, roles, run = NULL
 ) {
     medRow <- MatrixGenerics::rowMedians(log2Mat, na.rm = TRUE)
     rle <- log2Mat - medRow
     sMed <- MatrixGenerics::colMedians(rle, na.rm = TRUE)
     sIqr <- MatrixGenerics::colIQRs(rle, na.rm = TRUE)
-    inj <- if (length(injectionOrder) == ncol(log2Mat)) {
-        as.numeric(injectionOrder)
-    } else {
-        rep(NA_real_, ncol(log2Mat))
-    }
+    known <- length(run$at) == ncol(log2Mat)
     data.frame(
         method = candidateId,
         sampleId = colnames(log2Mat),
         sampleIndex = seq_len(ncol(log2Mat)),
-        injectionOrder = inj,
+        injectionOrder = if (known) run$at else NA_real_,
+        runLabel = if (known) run$label else NA_character_,
         sampleType = as.character(roles),
         rleMedian = sMed,
         rleLow = sMed - 0.5 * sIqr,
@@ -1162,9 +1254,9 @@ NULL
             nPartial = nPartial, significant = FALSE
         ))
     }
-    ct <- suppressWarnings(stats::cor.test(
+    ct <- stats::cor.test(
         xo, yo, method = "spearman", alternative = "less", exact = FALSE
-    ))
+    )
     rho <- unname(as.numeric(ct$estimate))
     pVal <- as.numeric(ct$p.value)
     sig <- is.finite(rho) && (rho <= -0.15) &&
@@ -1407,7 +1499,14 @@ NULL
 }
 
 .computeMaskedCorError <- function(impLog2, trueLog2, mRows) {
-    useRows <- utils::head(mRows, 40L)
+    useRows <- if (length(mRows) > 40L) {
+        idx <- unique(as.integer(round(
+            seq(1, length(mRows), length.out = 40L)
+        )))
+        mRows[idx]
+    } else {
+        mRows
+    }
     if (length(useRows) < 3L) {
         return(NA_real_)
     }

@@ -53,7 +53,11 @@ test_that("checkData message points to recommendations when present", {
             invokeRestart("muffleMessage")
         }
     )
-    expect_gt(length(results(res, "dataCheck")$recommendations), 0L)
+    recs <- results(res, "dataCheck")$recommendations
+    expect_gt(length(recs), 0L)
+    blocked <- grep("currently unavailable", recs, value = TRUE)
+    expect_length(blocked, 1L)
+    expect_match(blocked, "`listMethods(x = x)` gives the reason", fixed = TRUE)
     expect_true(any(grepl(
         'results(x, "dataCheck")$recommendations',
         msgs,

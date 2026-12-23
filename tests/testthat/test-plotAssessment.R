@@ -873,3 +873,15 @@ test_that("the gate of an unranked step takes the top group's color", {
     pCol <- plotAssessmentSummary(res, colors = c(Passing = "#000000"))
     expect_true("#000000" %in% fillByState(pCol)$fill)
 })
+
+test_that("plotSymmetry names the assessment it needs", {
+    x <- assessDrift(
+        exampleData(), candidates = c("none", "linear"),
+        nBoot = 200L, seed = 1L, verbose = FALSE
+    )
+    err <- expect_error(plotSymmetry(x), class = "mastro_error_requirement")
+    expect_match(
+        gsub("[[:space:]]+", " ", conditionMessage(err)),
+        "Run `x <- assessNormalization(x)` first", fixed = TRUE
+    )
+})

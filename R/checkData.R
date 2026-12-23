@@ -143,10 +143,38 @@ NULL
     is.finite(r2) && is.finite(pVal) && r2 >= minR2 && pVal < maxP
 }
 
-.classifyRunOrderBatches <- function(batchR2, batchAdjP, batchN) {
+.classifyRunOrderBatches <- function(
+    batchR2, batchAdjP, batchN, batchP = NULL
+) {
     finR2 <- is.finite(batchR2)
     finBoth <- finR2 & is.finite(batchAdjP)
-    completeSep <- batchN >= 6L & finR2 & batchR2 >= 0.75
+    elig <- batchN >= 6L & finR2
+    rawComplete <- elig & batchR2 >= 0.75
+    nElig <- sum(elig)
+    if (nElig <= 1L) {
+        completeSep <- rawComplete
+    } else {
+        pUse <- if (is.null(batchP)) batchAdjP else batchP
+        finP <- pUse[is.finite(pUse)]
+        fisherP <- if (length(finP) > 0L) {
+            stats::pchisq(
+                -2 * sum(log(pmax(finP, 1e-300))),
+                df = 2L * length(finP), lower.tail = FALSE
+            )
+        } else {
+            1
+        }
+        nRaw <- sum(rawComplete)
+        binomP <- if (nRaw > 0L) {
+            stats::pbinom(nRaw - 1L, nElig, 0.10, lower.tail = FALSE)
+        } else {
+            1
+        }
+        completeSep <- rawComplete & (
+            (finBoth & batchAdjP < 0.05) | (fisherP < 0.01) |
+                (binomP <= 0.01 + 1e-12)
+        )
+    }
     batchConf <- completeSep |
         (finBoth & batchR2 >= 0.35 & batchAdjP < 0.01)
     batchImb <- !batchConf & finBoth & batchR2 >= 0.25 & batchAdjP < 0.05
@@ -193,7 +221,9 @@ NULL
     gAll <- factor(unlist(lapply(batchStats, `[[`, "g"), use.names = FALSE))
     pooledR2 <- .rankGroupR2(uAll, gAll)
     pooledP <- .safeKruskalP(uAll, gAll)
-    flags <- .classifyRunOrderBatches(batchR2, batchAdjP, batchN)
+    flags <- .classifyRunOrderBatches(
+        batchR2, batchAdjP, batchN, batchP = batchP
+    )
     confounded <- any(flags$conf) ||
         .exceedsOrderCut(pooledR2, pooledP, 0.25, 0.01)
     imbalanced <- !confounded && (
@@ -743,7 +773,8 @@ NULL
 }
 
 .buildReadinessRecommendations <- function(
-    rolesInfo, ionInfo, designInfo, runOrderInfo, methodsTbl
+    rolesInfo, ionInfo, designInfo, runOrderInfo, methodsTbl,
+    orderAdvice = NULL, batch = "batch"
 ) {
     recs <- character()
     if (rolesInfo$counts[["pooledQC"]] < 3L) {
@@ -761,6 +792,12 @@ NULL
         recs <- c(recs, paste(
             "Add `colData(x)$injectionOrder` to unlock drift correction and",
             "run-order trajectory plots."
+        ))
+    }
+    if (!is.null(orderAdvice)) {
+        recs <- c(recs, paste(
+            "`injectionOrder` holds dates, so drift correction is unavailable.",
+            orderAdvice
         ))
     }
     if (length(ionInfo$uncoveredModes) > 0L) {
@@ -789,8 +826,12 @@ NULL
         nBlocked <- sum(!methodsTbl$available)
         if (nBlocked > 0L) {
             recs <- c(recs, sprintf(
-                "%d/%d registered processing method(s) currently unavailable.",
-                nBlocked, nrow(methodsTbl)
+                paste(
+                    "%d/%d registered processing method(s) currently",
+                    "unavailable; `listMethods(x = x%s)` gives the reason for",
+                    "each."
+                ),
+                nBlocked, nrow(methodsTbl), .batchArgument(batch)
             ))
         }
     }
@@ -798,9 +839,9 @@ NULL
 }
 
 ## Method availability for `x`. Samples named in `qcSamples` play the QC
-## role, so availability is judged with them.
-.listMethodsFor <- function(x, qcSamples) {
-    listMethods(step = NULL, x = x, qcSamples = qcSamples)
+## role, so availability is judged with them and with the batches of `batch`.
+.listMethodsFor <- function(x, qcSamples, batch) {
+    listMethods(step = NULL, x = x, qcSamples = qcSamples, batch = batch)
 }
 
 #' Check dataset metadata, sample roles, design balance, and method readiness
@@ -905,9 +946,13 @@ checkData <- function(
     studyDriftInfo <- .evaluateStudyDrift(
         x, batch = batch, from = NULL, qcSamples = qcSamples
     )
-    methodsTbl <- .listMethodsFor(x, qcSamples)
+    methodsTbl <- .listMethodsFor(x, qcSamples, batch)
     recs <- .buildReadinessRecommendations(
-        rolesInfo, ionInfo, designInfo, runOrderInfo, methodsTbl
+        rolesInfo, ionInfo, designInfo, runOrderInfo, methodsTbl,
+        orderAdvice = if (.orderHoldsDates(x, batch)) {
+            .positionsAdvice(x, batch)
+        },
+        batch = batch
     )
 
     rec <- S4Vectors::metadata(x)$mastroRecord

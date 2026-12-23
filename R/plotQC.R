@@ -255,8 +255,9 @@ plotDRatio <- function(
 #' Draws, from the stored `qcMetrics()` result, each sample's median log2
 #' intensity against its position in the run (`colData(x)$injectionOrder`),
 #' colored and shaped by sample role. The study-sample median appears as a
-#' dashed line, with one panel per batch. Drift, failed injections and
-#' blanks stand out. Nothing is recomputed.
+#' dashed line, with one panel per batch, in the order of the run or, when the
+#' run order starts again in every batch, of the sample table. Drift, failed
+#' injections and blanks stand out. Nothing is recomputed.
 #'
 #' Defaults of this plot: a free panel shape, opaque points, and the legend
 #' below the panel (none when one role only is drawn). Sample roles take the
@@ -349,9 +350,17 @@ plotRunOrder <- function(
             y = "Sample median log2 intensity"
         )
     if (nBatches >= 2L) {
-        p <- p + ggplot2::facet_wrap(~batch, scales = scales)
+        ## The panels follow the run ("b2" before "b10").
+        inRun <- .batchesAlongRun(df$injectionOrder, df$batch)
+        p <- p + ggplot2::facet_wrap(
+            ggplot2::vars(batch = factor(.data$batch, levels = inRun)),
+            scales = scales
+        )
     }
-    if (nBatches >= 4L && fo$spec$width <= 115) {
+    ## Four panels side by side are as narrow in a full-width figure as two
+    ## or three are in a single column: two ticks each, clear of the borders.
+    fourAcross <- ggplot2::wrap_dims(nBatches)[2L] >= 4L
+    if (fourAcross || (nBatches >= 4L && fo$spec$width <= 115)) {
         p <- p +
             ggplot2::scale_x_continuous(
                 breaks = .interiorBreaks(2L),
@@ -365,33 +374,39 @@ plotRunOrder <- function(
     )
 }
 
+## The places of the samples along the run, by the batches that qcMetrics()
+## was given.
+.qcRunPositions <- function(x) {
+    stored <- .requireStoredQC(x)
+    .runPositionsOf(
+        SummarizedExperiment::colData(x),
+        if ("batchColumn" %in% names(stored)) stored$batchColumn else "batch",
+        .activeSamples(x)
+    )
+}
+
 ## The data of the RLA plot: each active sample's stored median relative
 ## log abundance and +/- half its stored IQR, at its run position (or its
 ## position among the active samples when there is no run order).
 .rlaData <- function(x) {
     cd <- SummarizedExperiment::colData(x)
     actS <- .activeSamples(x)
-    ord <- if ("injectionOrder" %in% colnames(cd)) {
-        as.numeric(cd$injectionOrder[actS])
+    run <- if ("injectionOrder" %in% colnames(cd)) {
+        .qcRunPositions(x)
     } else {
-        seq_len(sum(actS))
-    }
-    xLabel <- if ("injectionOrder" %in% colnames(cd)) {
-        "Injection order"
-    } else {
-        "Active sample position"
+        list(at = cumsum(actS), label = "Active sample position")
     }
     med <- as.numeric(cd$sampleRLAMedian[actS])
     iqrHalf <- 0.5 * as.numeric(cd$sampleRLAIQR[actS])
     df <- data.frame(
-        order = ord,
+        order = run$at[actS],
         rlaMedian = med,
         rlaLow = med - iqrHalf,
         rlaHigh = med + iqrHalf,
         sampleType = .sampleRoles(x)[actS],
         stringsAsFactors = FALSE
     )
-    list(df = df[!is.na(df$rlaMedian), , drop = FALSE], xLabel = xLabel)
+    list(df = df[!is.na(df$rlaMedian), , drop = FALSE], xLabel = run$label)
 }
 
 ## IQR bars for plotRLA: pooled QCs always drawn last on top; on dense runs
@@ -456,7 +471,9 @@ plotRunOrder <- function(
 #' @section What it needs:
 #' - A `MastroExperiment` on which `qcMetrics()` has been run. Samples are
 #'   placed by `colData(x)$injectionOrder` when it exists, otherwise by
-#'   their position among the active samples.
+#'   their position among the active samples. When the run order starts again
+#'   in every batch, the batches given to `qcMetrics()` are placed one after the
+#'   other.
 #'
 #' @references
 #' De Livera AM et al. (2012) Normalizing and integrating metabolomics data.
@@ -529,7 +546,7 @@ plotRLA <- function(
     ]
     isMat[!is.na(isMat) & isMat <= 0] <- NA_real_
     logIs <- log2(isMat)
-    inj <- as.numeric(cd$injectionOrder[actS])
+    inj <- .qcRunPositions(x)$at[actS]
     roles <- .sampleRoles(x)[actS]
     rows <- lapply(seq_len(nrow(logIs)), function(i) {
         data.frame(
@@ -651,8 +668,10 @@ plotRLA <- function(
     }
     parts <- strsplit(tok, "(?<=[_:/-])", perl = TRUE)[[1L]]
     pieces <- unlist(
-        lapply(parts, .hardWrapStripPiece,
-               roomPt = roomPt, sizePt = sizePt, bold = bold),
+        lapply(
+            parts, .hardWrapStripPiece,
+            roomPt = roomPt, sizePt = sizePt, bold = bold
+        ),
         use.names = FALSE
     )
     if (length(pieces) <= 1L) {
@@ -805,7 +824,8 @@ plotRLA <- function(
 #' @section What it needs:
 #' - A `MastroExperiment` on which `qcMetrics()` has been run, with
 #'   internal standards in `altExp(x, "internal_standards")` and
-#'   `colData(x)$injectionOrder`.
+#'   `colData(x)$injectionOrder`. When the run order starts again in every
+#'   batch, the batches given to `qcMetrics()` are placed one after the other.
 #'
 #' @family qc
 #' @seealso `qcMetrics()`, `plotRunOrder()`, `figureOptions`,
@@ -864,7 +884,7 @@ plotInternalStandards <- function(
         ggplot2::labs(
             title = "Internal-standard trajectories",
             subtitle = subTxt,
-            x = "Injection order",
+            x = .qcRunPositions(x)$label,
             y = "log2 intensity"
         )
     if (!is.null(lay$stripPt)) {
@@ -1044,11 +1064,11 @@ plotMissingness <- function(
             c(
                 "No stored PCA found on {.arg x}.",
                 "x" = "{.fn plotQCScores} draws stored results and never
-                       fits a PCA itself.",
+                    fits a PCA itself.",
                 "i" = "Fit and store one first: {.code x <- fitPCA(x)}, then
-                       {.code plotQCScores(x)}. {.fn fitPCA} says which layer
-                       it used; transform and impute before it as
-                       {.code ?fitPCA} describes."
+                    {.code plotQCScores(x)}. {.fn fitPCA} says which layer
+                    it used; transform and impute before it as
+                    {.code ?fitPCA} describes."
             ),
             class = "mastro_error_requirement"
         )
@@ -1629,11 +1649,11 @@ plotReadiness <- function(
             c(
                 "No layer can be shown in the lineage panel.",
                 "i" = "It needs linear layers, or plain log layers whose base
-                       is recorded (made by
-                       {.code transformValues(x, \"log\")}
-                       or declared with
-                       {.code declareLayer(x, layer, scale = \"log\",
-                       logBase = 2)})."
+                    is recorded (made by
+                    {.code transformValues(x, \"log\")}
+                    or declared with
+                    {.code declareLayer(x, layer, scale = \"log\",
+                    logBase = 2)})."
             ),
             class = "mastro_error_requirement"
         )
